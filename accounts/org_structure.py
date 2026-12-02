@@ -9,7 +9,7 @@ from accounts.models import JobPosition, OrgChangeRequest, OrgUnit, Role, User, 
 from accounts.permissions import has_permission
 from common.audit import audit
 from common.errors import ApiError
-from notifications.models import Notification
+from notifications.routing import create_routed_notification
 
 
 def fail(message, status=400):
@@ -42,7 +42,7 @@ def notify(actor, title, body, recipient=None):
     if not people:
         fail('Нет администратора для согласования. Обратитесь к руководителю.', 409)
     for person in people:
-        Notification.objects.create(tenant_id=actor.tenant_id, user=person, source='accounts', event_type='accounts.org_structure', resource_type='org_structure', title=title, body=body, deep_link='profile', priority='high' if not recipient else 'medium')
+        create_routed_notification(tenant_id=actor.tenant_id, user=person, source='accounts', event_type='accounts.org_structure', resource_type='org_structure', title=title, body=body, deep_link='profile', priority='high' if not recipient else 'medium')
 
 
 def unit_data(row):

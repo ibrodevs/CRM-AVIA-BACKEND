@@ -2,10 +2,14 @@ from django.urls import path
 
 from orders import views as v
 from orders.card_views import OrderRouteDetailView, OrderTaskCollectionView
+from orders.itinerary_views import ItineraryDetailView, ItineraryHistoryView
 from orders.participant_views import OrderParticipantDetailView, OrderParticipantsView
-from orders.task_views import OrderTaskDetailView
+from orders.task_views import OrderTaskDetailView, TaskListCreateView
+from orders.workflow_views import OrderWorkflowView
 
 urlpatterns = [
+    path("order-workflow/", OrderWorkflowView.as_view(), name="order-workflow"),
+    path("tasks/", TaskListCreateView.as_view(), name="task-list"),
     path("orders/", v.OrderListCreateView.as_view(), name="order-list"),
     path("orders/<uuid:order_id>/", v.OrderDetailView.as_view(), name="order-detail"),
     path("orders/<uuid:order_id>/transition/", v.OrderTransitionView.as_view(), name="order-transition"),
@@ -20,6 +24,8 @@ urlpatterns = [
         name="order-participant-detail",
     ),
     path("orders/<uuid:order_id>/route/", OrderRouteDetailView.as_view(), name="order-route"),
+    path("orders/<uuid:order_id>/itinerary/", ItineraryDetailView.as_view(), name="itinerary-detail"),
+    path("orders/<uuid:order_id>/itinerary/history/", ItineraryHistoryView.as_view(), name="itinerary-history"),
     path("orders/<uuid:order_id>/overview/", v.OrderOverviewView.as_view(), name="order-overview"),
     path("orders/<uuid:order_id>/history/", v.OrderHistoryView.as_view(), name="order-history"),
     path("orders/<uuid:order_id>/tasks/", OrderTaskCollectionView.as_view(), name="order-tasks"),

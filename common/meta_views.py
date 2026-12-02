@@ -6,8 +6,10 @@ from accounts.permissions import user_permission_codes
 
 class MetaView(APIView):
     def get(self, request):
-        from orders.models import ORDER_TRANSITIONS, Order
+        from orders.models import Order
+        from orders.workflow import workflow_for
         from services.models import SERVICE_KINDS, OrderService
+        workflow = workflow_for(request.user.tenant_id)
 
         return Response(
             {
@@ -18,10 +20,10 @@ class MetaView(APIView):
                 },
                 "enums": {
                     "order_statuses": [
-                        {"code": code, "display": label} for code, label in Order.Status.choices
+                        {**s, "display": s["name"]} for s in workflow["statuses"]
                     ],
                     "order_stages": [{"code": code, "display": label} for code, label in Order.Stage.choices],
-                    "order_transitions": {k: sorted(v) for k, v in ORDER_TRANSITIONS.items()},
+                    "order_transitions": workflow["transitions"],
                     "service_kinds": SERVICE_KINDS,
                     "service_statuses": [
                         {"code": code, "display": label} for code, label in OrderService.Status.choices

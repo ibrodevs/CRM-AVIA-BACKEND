@@ -7,6 +7,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def test_legacy_org_strings_migrate_without_granting_roles_or_losing_manager():
     executor = MigrationExecutor(connection)
+    latest = executor.loader.graph.leaf_nodes()
     executor.migrate([('accounts', '0007_absencerequest')])
     try:
         old = executor.loader.project_state([('accounts', '0007_absencerequest')]).apps
@@ -31,4 +32,4 @@ def test_legacy_org_strings_migrate_without_granting_roles_or_losing_manager():
         assert saved.manager_id == lead.pk
         assert new.get_model('accounts', 'UserRole').objects.filter(user_id=user.pk, role_id=role.pk).exists()
     finally:
-        MigrationExecutor(connection).migrate([('accounts', '0010_jobposition_decision_comment_and_more')])
+        MigrationExecutor(connection).migrate(latest)

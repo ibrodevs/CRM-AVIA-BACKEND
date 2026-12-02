@@ -1,4 +1,6 @@
 PERMISSIONS: dict[str, str] = {
+    "filters.manage_department": "Управление общими фильтрами своего отдела",
+    "filters.manage_organization": "Управление общими фильтрами организации",
     "orders.view": "Просмотр заказов",
     "orders.create": "Создание заказов",
     "orders.change": "Изменение заказов",

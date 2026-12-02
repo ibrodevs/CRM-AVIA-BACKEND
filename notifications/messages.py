@@ -48,6 +48,10 @@ _ACTIONS = {
 }
 
 _STATUSES = {
+    "awaiting_information": "Ожидается информация",
+    "awaiting_supplier": "Ожидается ответ поставщика",
+    "proposal_prepared": "КП подготовлено",
+    "client_approved": "Согласовано клиентом",
     "new": "Новое",
     "in_progress": "В работе",
     "awaiting_confirmation": "Ожидает подтверждения",

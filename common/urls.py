@@ -1,6 +1,8 @@
 from django.urls import path
 
+from common.audit_views import AuditEventListView
 from common.drafts import DraftDetailView, DraftListView
+from common.filter_views import SavedFilterDetailView, SavedFilterListView
 from common.views import (
     EventFeedView,
     JobCancelView,
@@ -10,6 +12,9 @@ from common.views import (
 )
 
 urlpatterns = [
+    path("saved-filters/", SavedFilterListView.as_view()),
+    path("saved-filters/<uuid:filter_id>/", SavedFilterDetailView.as_view()),
+    path("audit-events/", AuditEventListView.as_view(), name="audit-event-list"),
     path("work-drafts/", DraftListView.as_view()),
     path("work-drafts/<uuid:pk>/", DraftDetailView.as_view()),
     path("events/", EventFeedView.as_view(), name="event-feed"),

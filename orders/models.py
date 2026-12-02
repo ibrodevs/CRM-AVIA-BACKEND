@@ -33,6 +33,11 @@ class Order(TenantModel):
     class Status(models.TextChoices):
         NEW = "new"
         IN_PROGRESS = "in_progress"
+        AWAITING_INFORMATION = "awaiting_information"
+        AWAITING_SUPPLIER = "awaiting_supplier"
+        PROPOSAL_PREPARED = "proposal_prepared"
+        CLIENT_APPROVED = "client_approved"
+        BOOKED = "booked"
         AWAITING_CONFIRMATION = "awaiting_confirmation"
         AWAITING_PAYMENT = "awaiting_payment"
         PAID = "paid"
@@ -121,6 +126,9 @@ ORDER_TRANSITIONS: dict[str, set[str]] = {
         Order.Status.ON_HOLD,
     },
     Order.Status.IN_PROGRESS: {
+        Order.Status.AWAITING_INFORMATION,
+        Order.Status.AWAITING_SUPPLIER,
+        Order.Status.PROPOSAL_PREPARED,
         Order.Status.AWAITING_CONFIRMATION,
         Order.Status.NEEDS_REVIEW,
         Order.Status.DATA_MISSING,
@@ -146,6 +154,11 @@ ORDER_TRANSITIONS: dict[str, set[str]] = {
     Order.Status.ON_HOLD: {Order.Status.IN_PROGRESS, Order.Status.CANCELLED},
     Order.Status.CANCELLED: set(),
     Order.Status.DATA_MISSING: {Order.Status.IN_PROGRESS, Order.Status.CANCELLED},
+    Order.Status.AWAITING_INFORMATION: {Order.Status.IN_PROGRESS, Order.Status.AWAITING_SUPPLIER, Order.Status.PROPOSAL_PREPARED, Order.Status.CANCELLED, Order.Status.ON_HOLD},
+    Order.Status.AWAITING_SUPPLIER: {Order.Status.IN_PROGRESS, Order.Status.AWAITING_INFORMATION, Order.Status.PROPOSAL_PREPARED, Order.Status.CANCELLED, Order.Status.ON_HOLD},
+    Order.Status.PROPOSAL_PREPARED: {Order.Status.CLIENT_APPROVED, Order.Status.IN_PROGRESS, Order.Status.CANCELLED},
+    Order.Status.CLIENT_APPROVED: {Order.Status.BOOKED, Order.Status.IN_PROGRESS, Order.Status.CANCELLED},
+    Order.Status.BOOKED: {Order.Status.COMPLETED, Order.Status.AWAITING_PAYMENT, Order.Status.PAID, Order.Status.IN_PROGRESS, Order.Status.CANCELLED},
 }
 
 TERMINAL_ORDER_STATUSES = {Order.Status.COMPLETED, Order.Status.CANCELLED}

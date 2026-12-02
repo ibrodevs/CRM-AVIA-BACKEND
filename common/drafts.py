@@ -1,3 +1,4 @@
+
 """Unified, private work registry. Reminder deadlines never dispatch a proposal."""
 
 import hashlib
@@ -16,6 +17,7 @@ from common.locking import check_version
 from common.models import WorkspaceDraft
 from common.outbox import emit_event
 from common.scheduled import scheduled_task
+from notifications.routing import create_routed_notification
 
 
 def visible(user):
@@ -313,7 +315,7 @@ class DraftDetailView(APIView):
 
 @scheduled_task("drafts.reminders")
 def check_draft_reminders(user=None):
-    from notifications.models import DeadlineThreshold, Notification
+    from notifications.models import DeadlineThreshold
 
     qs = WorkspaceDraft.all_objects.filter(
         archived_at__isnull=True, remind_at__lte=timezone.now()
@@ -337,7 +339,7 @@ def check_draft_reminders(user=None):
             )
             if not created:
                 continue
-            note = Notification.objects.create(
+            note = create_routed_notification(
                 tenant_id=row.tenant_id,
                 user=row.responsible,
                 source="system",

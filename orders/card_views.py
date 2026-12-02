@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import status as http
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
@@ -108,6 +109,7 @@ class OrderTaskCollectionView(GenericAPIView):
             OrderTaskSerializer(page, many=True, context={"request": request}).data
         )
 
+    @transaction.atomic
     def post(self, request, order_id):
         if not has_permission(request.user, "orders.change"):
             raise ApiError(code="PERMISSION_DENIED", message="Нет права orders.change", status_code=403)
@@ -115,8 +117,13 @@ class OrderTaskCollectionView(GenericAPIView):
         order = get_order_or_404(request.user, order_id)
         serializer = OrderTaskSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
-        task = serializer.save(tenant_id=order.tenant_id, order=order, created_by=request.user)
+        task = serializer.save(
+            tenant_id=order.tenant_id, order=order, created_by=request.user,
+            completed_at=timezone.now() if serializer.validated_data.get("status") == "completed" else None,
+        )
         emit_event("order.updated", order, payload={"action": "task_created", "task_id": str(task.id)}, audience_user=task.assignee)
+        if task.assignee_id:
+            emit_event("task.assigned", task, audience_user=task.assignee)
         audit("order.task_created", actor=request.user, resource=order, request=request)
         return Response(
             OrderTaskSerializer(task, context={"request": request}).data,

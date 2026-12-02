@@ -8,10 +8,37 @@ from crm.models import Person
 from documents.models import Document
 from finance.models import FinancialObligation
 from integrations.models import IntegrationIncident
-from orders.models import Order, OrderParticipant
+from offers.models import Proposal
+from orders.models import Order, OrderParticipant, OrderTask
 from services.models import OrderService
 
 pytestmark = pytest.mark.django_db
+
+
+def test_feed_includes_overlapping_trips_tasks_and_live_deadlines(admin_client, tenant, admin_user):
+    created = create_order(admin_client, tenant, admin_user)
+    order = Order.objects.get(pk=created["id"])
+    now = timezone.now()
+    Trip.objects.create(tenant=tenant, order=order, starts_at=now - timedelta(days=3), ends_at=now + timedelta(days=2))
+    task = OrderTask.objects.create(tenant=tenant, order=order, title="Проверить паспорт", due_at=now, assignee=admin_user)
+    service = OrderService.objects.create(tenant=tenant, order=order, kind="avia", title="Билет", status="booked", ticketing_deadline=now, payment_deadline=now)
+    proposal = Proposal.objects.create(tenant=tenant, order=order, number="KP-CALENDAR", status="sent", valid_until=now)
+    params = {"from": (now - timedelta(hours=1)).isoformat(), "to": (now + timedelta(hours=1)).isoformat()}
+    feed = admin_client.get("/api/v1/calendar/feed/", params)
+    assert feed.status_code == 200, feed.content
+    assert len(feed.json()["trips"]) == 1
+    events = feed.json()["events"]
+    assert {row.get("source") for row in events} == {"order_task", "service_deadline", "proposal_deadline"}
+    assert sum(row.get("source_id") == str(service.pk) for row in events) == 2
+    task.status = "completed"
+    task.save()
+    service.status = "issued"
+    service.save()
+    proposal.status = "approved"
+    proposal.save()
+    current = admin_client.get("/api/v1/calendar/feed/", params).json()["events"]
+    assert [row["title"] for row in current] == ["Срок оплаты: Билет"]
+    assert admin_client.get("/api/v1/calendar/feed/", {"from": "nonsense"}).status_code == 400
 
 
 def create_order(client, tenant, user, surname="Календарь"):

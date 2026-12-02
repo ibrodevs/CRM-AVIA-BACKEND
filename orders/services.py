@@ -8,7 +8,6 @@ from common.locking import check_version
 from common.outbox import emit_event
 from crm.models import Agreement, Person
 from orders.models import (
-    ORDER_TRANSITIONS,
     TERMINAL_ORDER_STATUSES,
     Order,
     OrderParticipant,
@@ -225,11 +224,13 @@ def transition_order(
     order = Order.objects.select_for_update().get(pk=order_id)
     check_version(order, expected_version)
 
-    if target_status not in Order.Status.values:
+    from orders.workflow import transitions_for, workflow_for
+
+    if target_status not in {s["code"] for s in workflow_for(order.tenant_id)["statuses"]}:
         raise ApiError(code="UNKNOWN_STATUS", message=f"Неизвестный статус: {target_status}", status_code=400)
 
     current = order.status
-    allowed = ORDER_TRANSITIONS.get(current, set())
+    allowed = transitions_for(order)
 
     if current in TERMINAL_ORDER_STATUSES:
         if not has_permission(user, "settings.manage"):
@@ -412,14 +413,16 @@ def _route_as_dict(order: Order) -> dict | None:
 
 def allowed_actions(order: Order, user) -> dict:
     """Действия с учётом прав и состояния (ТЗ §7.3)."""
-    transitions = sorted(ORDER_TRANSITIONS.get(order.status, set()))
+    from orders.workflow import transitions_for
+
+    transitions = sorted(transitions_for(order))
     can_change_status = has_permission(user, "orders.change_status")
     return {
         "transitions": transitions if can_change_status else [],
         "can_edit": has_permission(user, "orders.change") and order.status not in TERMINAL_ORDER_STATUSES,
         "can_reassign": has_permission(user, "orders.reassign"),
         "can_cancel": can_change_status
-        and Order.Status.CANCELLED in ORDER_TRANSITIONS.get(order.status, set()),
+        and Order.Status.CANCELLED in transitions_for(order),
         "can_duplicate": has_permission(user, "orders.create"),
         "can_add_services": has_permission(user, "services.search")
         and order.status not in TERMINAL_ORDER_STATUSES,

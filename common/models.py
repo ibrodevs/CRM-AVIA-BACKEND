@@ -104,6 +104,23 @@ class IdempotencyRecord(models.Model):
         indexes = [models.Index(fields=["created_at"])]
 
 
+class SavedFilter(TenantModel):
+    namespace = models.SlugField(max_length=100)
+    name = models.CharField(max_length=100)
+    scope = models.CharField(max_length=12, choices=[("personal", "Личный"), ("department", "Отдел"), ("tenant", "Организация")])
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE, related_name="saved_filters")
+    department = models.ForeignKey("accounts.OrgUnit", null=True, blank=True, on_delete=models.PROTECT, related_name="saved_filters")
+    filters = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["tenant", "namespace", "owner", "name"], condition=models.Q(scope="personal"), name="unique_personal_saved_filter"),
+            models.UniqueConstraint(fields=["tenant", "namespace", "department", "name"], condition=models.Q(scope="department"), name="unique_department_saved_filter"),
+            models.UniqueConstraint(fields=["tenant", "namespace", "name"], condition=models.Q(scope="tenant"), name="unique_tenant_saved_filter"),
+            models.CheckConstraint(condition=(models.Q(scope="personal", owner__isnull=False, department__isnull=True) | models.Q(scope="department", owner__isnull=True, department__isnull=False) | models.Q(scope="tenant", owner__isnull=True, department__isnull=True)), name="valid_saved_filter_scope"),
+        ]
+
+
 class AuditEvent(models.Model):
     """Append-only аудит (ТЗ §21.4). Изменение/удаление через API запрещено."""
 

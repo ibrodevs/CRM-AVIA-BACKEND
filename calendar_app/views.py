@@ -7,13 +7,14 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import require
+from accounts.permissions import has_permission, require
 from calendar_app.models import CalendarEvent, Trip, TripConflict
 from common.audit import audit
 from common.errors import ApiError
 from common.outbox import emit_event
 from common.pagination import DefaultPagination
-from services.travel_presentation import service_itinerary, service_fare, service_booking_reference
+from orders.selectors import orders_visible_to
+from services.travel_presentation import service_booking_reference, service_fare, service_itinerary
 
 
 class TripSerializer(serializers.ModelSerializer):
@@ -254,7 +255,7 @@ class CalendarEventSerializer(serializers.ModelSerializer):
 
 def _trip_queryset(request):
     return (
-        Trip.objects.filter(tenant_id=request.user.tenant_id, archived_at__isnull=True)
+        Trip.objects.filter(tenant_id=request.user.tenant_id, archived_at__isnull=True, order__in=orders_visible_to(request.user))
         .select_related(
             "order",
             "order__client_person",
@@ -305,7 +306,7 @@ class TripConflictsView(APIView):
 def _events_qs(request):
     return CalendarEvent.objects.filter(tenant_id=request.user.tenant_id, archived_at__isnull=True).filter(
         Q(scope__in=["team", "tenant"]) | Q(assignee=request.user) | Q(created_by=request.user)
-    )
+    ).filter(Q(order__isnull=True) | Q(order__in=orders_visible_to(request.user)))
 
 
 class CalendarEventListCreateView(GenericAPIView):
@@ -427,19 +428,64 @@ class CalendarFeedView(APIView):
     permission_classes = [require("orders.view")]
 
     def get(self, request):
-        from_date = request.query_params.get("from")
-        to_date = request.query_params.get("to")
+        from_date = serializers.DateTimeField().run_validation(request.query_params["from"]) if request.query_params.get("from") else None
+        to_date = serializers.DateTimeField().run_validation(request.query_params["to"]) if request.query_params.get("to") else None
+        if from_date and to_date and from_date > to_date:
+            raise serializers.ValidationError({"to": "Конец периода должен быть после начала"})
         events = _events_qs(request).filter(status="scheduled")
         trips = _trip_queryset(request)
         if from_date:
-            events = events.filter(starts_at__gte=from_date)
-            trips = trips.filter(starts_at__gte=from_date)
+            events = events.filter(Q(ends_at__gte=from_date) | Q(ends_at__isnull=True, starts_at__gte=from_date))
+            trips = trips.filter(Q(ends_at__gte=from_date) | Q(ends_at__isnull=True, starts_at__gte=from_date))
         if to_date:
             events = events.filter(starts_at__lte=to_date)
             trips = trips.filter(starts_at__lte=to_date)
+        extra_events = _deadline_events(request, from_date, to_date)
         return Response(
             {
-                "events": CalendarEventSerializer(events.order_by("starts_at")[:500], many=True).data,
+                "events": [*CalendarEventSerializer(events.order_by("starts_at")[:500], many=True).data, *extra_events],
                 "trips": TripSerializer(trips.order_by("starts_at")[:500], many=True).data,
             }
         )
+
+
+def _deadline_events(request, from_date, to_date):
+    """Project current deadlines rather than copying mutable dates into calendar rows."""
+    from offers.models import Proposal
+    from orders.models import OrderTask
+    from services.models import OrderService
+
+    visible = orders_visible_to(request.user).filter(archived_at__isnull=True)
+    rows = []
+
+    def between(qs, field):
+        qs = qs.filter(**{f"{field}__isnull": False})
+        if from_date:
+            qs = qs.filter(**{f"{field}__gte": from_date})
+        if to_date:
+            qs = qs.filter(**{f"{field}__lte": to_date})
+        return qs.order_by(field, "id")[:500]
+
+    def event(obj, field, title, source, kind="control", assignee=None):
+        return {
+            "id": f"{source}:{obj.pk}:{field}", "kind": kind, "title": title,
+            "description": getattr(obj, "description", ""), "starts_at": getattr(obj, field), "ends_at": None,
+            "order": str(obj.order_id) if obj.order_id else None,
+            "assignee": str(assignee) if assignee else None,
+            "priority": getattr(obj, "priority", "normal"), "status": "scheduled",
+            "source": source, "source_id": str(obj.pk), "source_order": str(obj.order_id) if obj.order_id else None,
+            "read_only": source != "order_task",
+        }
+
+    tasks = OrderTask.objects.filter(tenant_id=request.user.tenant_id, order__archived_at__isnull=True, archived_at__isnull=True, status__in=["open", "in_progress"]).filter(Q(order__in=visible) | Q(assignee=request.user))
+    for task in between(tasks, "due_at"):
+        rows.append(event(task, "due_at", task.title, "order_task", "task", task.assignee_id))
+    services = OrderService.objects.filter(tenant_id=request.user.tenant_id, order__in=visible, archived_at__isnull=True).exclude(status__in=["cancelled", "refunded", "failed"])
+    for field, label in (("payment_deadline", "Срок оплаты"), ("ticketing_deadline", "Срок выписки")):
+        pending = services.exclude(status="issued") if field == "ticketing_deadline" else services
+        for service in between(pending, field):
+            rows.append(event(service, field, f"{label}: {service.title}", "service_deadline", assignee=service.responsible_id))
+    proposals = Proposal.objects.filter(tenant_id=request.user.tenant_id, archived_at__isnull=True, status__in=["prepared", "sent", "under_review"]).filter(Q(order__in=visible) | Q(order__isnull=True)) if has_permission(request.user, "offers.view") else Proposal.objects.none()
+    for proposal in between(proposals, "valid_until"):
+        rows.append(event(proposal, "valid_until", f"Срок действия КП {proposal.number}", "proposal_deadline"))
+    return sorted(rows, key=lambda row: (row["starts_at"], row["id"]))

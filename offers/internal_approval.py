@@ -1,3 +1,4 @@
+
 """Version-specific internal approval; never replaces the customer's confirmation."""
 
 import hashlib
@@ -12,7 +13,7 @@ from accounts.permissions import has_permission, require
 from common.locking import check_version
 from common.models import WorkspaceSetting
 from common.outbox import emit_event
-from notifications.models import Notification
+from notifications.routing import create_routed_notification
 from offers.models import ProposalInternalApproval, ProposalWorkspace
 from offers.views import _get_proposal
 from offers.workspace import fail, record, workspace_for
@@ -93,7 +94,7 @@ def summary(workspace, user=None):
 def notify_step(approval):
     for uid in approval.steps[approval.step]:
         user = User.objects.get(pk=uid)
-        n = Notification.objects.create(
+        n = create_routed_notification(
             tenant_id=user.tenant_id,
             user=user,
             source="offers",
@@ -189,7 +190,7 @@ class InternalApprovalView(APIView):
                 notify_step(approval)
             else:
                 author = approval.requested_by
-                note = Notification.objects.create(
+                note = create_routed_notification(
                     tenant_id=p.tenant_id,
                     user=author,
                     source="offers",

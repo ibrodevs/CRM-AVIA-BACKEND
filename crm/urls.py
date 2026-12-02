@@ -2,12 +2,18 @@ from django.urls import path
 
 from crm import views as v
 from crm.company_finance_safe_view import CompanyFinancialConditionsView
+from crm.employee_views import EmployeeDetailView, EmployeeListView, EmployeeOrdersView
 from crm.fee_resolution_views import ServiceFeeResolveView
+from crm.merge_views import PersonMergeView
 from crm.person_document_ocr_view import PersonDocumentRecognizeView
 
 urlpatterns = [
+    path("employees/", EmployeeListView.as_view(), name="employee-list"),
+    path("employees/<uuid:employee_id>/", EmployeeDetailView.as_view(), name="employee-detail"),
+    path("employees/<uuid:employee_id>/orders/", EmployeeOrdersView.as_view(), name="employee-orders"),
     path("persons/", v.PersonListCreateView.as_view(), name="person-list"),
     path("persons/<uuid:person_id>/", v.PersonDetailView.as_view(), name="person-detail"),
+    path("persons/<uuid:person_id>/merge/", PersonMergeView.as_view(), name="person-merge"),
     path("persons/<uuid:person_id>/documents/", v.PersonDocumentsView.as_view(), name="person-documents"),
     path(
         "persons/<uuid:person_id>/loyalty-cards/",

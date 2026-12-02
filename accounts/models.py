@@ -65,6 +65,7 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     position = models.CharField(max_length=150, blank=True)
     department = models.CharField(max_length=150, blank=True)
+    order_visibility = models.CharField(max_length=12, choices=[("own", "Свои и назначенные"), ("department", "Отдел"), ("tenant", "Организация")], default="own")
     manager = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="subordinates"
     )

@@ -23,6 +23,12 @@ def orders_visible_to(user) -> QuerySet[Order]:
     role_codes = {assignment.role.code for assignment in user.user_roles.select_related("role")}
     if user.is_superuser or role_codes & ELEVATED_ORDER_ROLES:
         return queryset
+    if user.order_visibility == "tenant":
+        return queryset
+    if user.order_visibility == "department":
+        from accounts.models import OrgUnit
+        if user.org_unit_id and OrgUnit.objects.filter(pk=user.org_unit_id, tenant_id=user.tenant_id, status="approved").exists():
+            return queryset.filter(Q(operator=user) | Q(created_by=user) | Q(operator__org_unit_id=user.org_unit_id) | Q(created_by__org_unit_id=user.org_unit_id))
     return queryset.filter(Q(operator=user) | Q(created_by=user))
 
 

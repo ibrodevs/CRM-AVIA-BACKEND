@@ -100,9 +100,9 @@ def channel_status() -> dict[str, dict]:
             "requirement": "адрес и токен WhatsApp Business API (WHATSAPP_API_URL, WHATSAPP_API_TOKEN)",
         },
         "max": {
-            "configured": bool(_cfg("MAX_API_URL") and _cfg("MAX_API_TOKEN")),
+            "configured": bool(_cfg("MAX_BOT_TOKEN") or (_cfg("MAX_API_URL") and _cfg("MAX_API_TOKEN"))),
             "kind": "external",
-            "requirement": "адрес и токен API мессенджера MAX (MAX_API_URL, MAX_API_TOKEN)",
+            "requirement": "токен бота MAX (MAX_BOT_TOKEN) или настроенный шлюз MAX",
         },
         "sms": {
             "configured": bool(_cfg("SMS_GATEWAY_URL") and _cfg("SMS_GATEWAY_TOKEN")),
@@ -217,7 +217,9 @@ def _send_telegram(recipient: str, subject: str, body: str, attachment: Attachme
         raise ChannelNotConfigured(not_configured_reason("telegram"))
     if not recipient:
         raise PermanentTransportError("Не указан chat_id или @username получателя")
-    base = f"{_cfg('TELEGRAM_API_URL', 'https://api.telegram.org').rstrip('/')}/bot{_cfg('TELEGRAM_BOT_TOKEN')}"
+    base = (
+        f"{_cfg('TELEGRAM_API_URL', 'https://api.telegram.org').rstrip('/')}/bot{_cfg('TELEGRAM_BOT_TOKEN')}"
+    )
     text = f"{subject}\n\n{body}".strip() if subject else body
     if attachment is not None:
         data = _post_multipart(
@@ -232,6 +234,26 @@ def _send_telegram(recipient: str, subject: str, body: str, attachment: Attachme
         raise PermanentTransportError(f"Telegram отклонил отправку: {description}")
     message_id = str((data.get("result") or {}).get("message_id", ""))
     return TransportResult(external_id=message_id, detail=f"Telegram → {recipient}")
+
+
+def _send_max_notification(recipient: str, subject: str, body: str) -> TransportResult:
+    # Official Bot API: Authorization is the raw token, not a Bearer token.
+    key, _, target = recipient.partition(":")
+    if not target:
+        key, target = "user_id", recipient
+    if key not in {"user_id", "chat_id"} or not target.lstrip("-").isdigit():
+        raise PermanentTransportError("Укажите числовой ID MAX или chat_id:<ID>")
+    base = _cfg("MAX_BOT_API_URL", "https://platform-api2.max.ru").rstrip("/")
+    text = f"{subject}\n\n{body}".strip() if subject else body
+    data = _post_json(
+        f"{base}/messages?{key}={target}",
+        {"text": text[:4000]},
+        headers={"Authorization": _cfg("MAX_BOT_TOKEN")},
+    )
+    mid = str(((data.get("message") or {}).get("body") or {}).get("mid", ""))
+    if not mid:
+        raise TransportError("MAX не подтвердил отправку сообщения")
+    return TransportResult(external_id=mid, detail=f"MAX → {recipient}")
 
 
 def _send_http_messenger(
@@ -299,10 +321,21 @@ def send_message(
         return _send_telegram(recipient, subject, body, attachment)
     if channel == "whatsapp":
         return _send_http_messenger(
-            "whatsapp", _cfg("WHATSAPP_API_URL"), _cfg("WHATSAPP_API_TOKEN"),
-            recipient, subject, body, attachment,
+            "whatsapp",
+            _cfg("WHATSAPP_API_URL"),
+            _cfg("WHATSAPP_API_TOKEN"),
+            recipient,
+            subject,
+            body,
+            attachment,
         )
     if channel == "max":
+        if _cfg("MAX_BOT_TOKEN") and attachment is None:
+            return _send_max_notification(recipient, subject, body)
+        if _cfg("MAX_BOT_TOKEN") and not (_cfg("MAX_API_URL") and _cfg("MAX_API_TOKEN")):
+            raise PermanentTransportError(
+                "Для отправки файлов MAX требуется настроенный шлюз; текстовые уведомления доступны через бота"
+            )
         return _send_http_messenger(
             "max", _cfg("MAX_API_URL"), _cfg("MAX_API_TOKEN"), recipient, subject, body, attachment
         )

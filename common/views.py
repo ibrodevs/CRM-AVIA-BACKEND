@@ -14,12 +14,13 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods
 from rest_framework import serializers
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import has_permission, require
 from common.audit import audit
-from common.errors import ApiError, EventCursorExpiredError
+from common.errors import ApiError, EventCursorExpiredError, VersionConflictError
 from common.jobs import get_handler
 from common.models import BackgroundJob, OutboxEvent, WorkspaceAction, WorkspaceSetting
 from common.outbox import emit_event
@@ -198,6 +199,11 @@ class JobCancelView(JobDetailView):
 class WorkspaceSettingView(APIView):
     permission_classes = [require("orders.view", "settings.manage")]
 
+    def get_permissions(self):
+        if self.kwargs.get("namespace", "").startswith("registry-filters-") and self.request.query_params.get("scope") != "tenant":
+            return [IsAuthenticated()]
+        return super().get_permissions()
+
     @staticmethod
     def _owner(request):
         return None if request.query_params.get("scope") == "tenant" else request.user
@@ -210,6 +216,8 @@ class WorkspaceSettingView(APIView):
 
     @transaction.atomic
     def patch(self, request, namespace):
+        if namespace == "order-workflow":
+            raise ApiError(code="VALIDATION_ERROR", message="Используйте настройки статусов заказов", status_code=400)
         owner = self._owner(request)
         if owner is None and not has_permission(request.user, "settings.manage"):
             raise ApiError(code="PERMISSION_DENIED", message="Нет права settings.manage", status_code=403)
@@ -255,12 +263,16 @@ class WorkspaceSettingView(APIView):
             if owner is None:
                 for code, rate in value["rates"].items():
                     ExchangeRate.objects.create(tenant_id=request.user.tenant_id, source="manual", from_currency=code, to_currency=value["base"], rate=rate, as_of=timezone.now(), created_by=request.user)
-        setting, created = WorkspaceSetting.objects.get_or_create(
+        setting, created = WorkspaceSetting.objects.select_for_update().get_or_create(
             tenant_id=request.user.tenant_id,
             owner=owner,
             namespace=namespace,
             defaults={"value": value, "created_by": request.user},
         )
+        if namespace.startswith("registry-filters-"):
+            expected = serializers.IntegerField(min_value=0).run_validation(request.data.get("version"))
+            if expected != (0 if created else setting.version):
+                raise VersionConflictError(current_version=setting.version)
         if not created:
             setting.value = value
             setting.version += 1

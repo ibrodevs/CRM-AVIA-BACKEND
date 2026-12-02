@@ -16,6 +16,7 @@ from common.audit import audit
 from common.errors import ApiError
 from common.outbox import emit_event
 from crm.models import Company, Person
+from notifications.routing import create_routed_notification
 from offers.models import ProposalInteraction, ProposalWorkspace
 from services.models import OrderService, ServiceOffer
 from travel_policy.models import TravelPolicy
@@ -509,8 +510,6 @@ def record(workspace, action, data=None, actor=None, *, notify=False):
         payload={"action": action, "revision": workspace.revision},
     )
     if notify:
-        from notifications.models import Notification
-
         recipient = (proposal.order.operator if proposal.order_id else None) or proposal.created_by
         if recipient:
             titles = {
@@ -520,7 +519,7 @@ def record(workspace, action, data=None, actor=None, *, notify=False):
                 "comment": "Комментарий к КП",
                 "price_changed": "Изменились условия КП",
             }
-            Notification.objects.create(
+            create_routed_notification(
                 tenant_id=proposal.tenant_id,
                 user=recipient,
                 source="offers",

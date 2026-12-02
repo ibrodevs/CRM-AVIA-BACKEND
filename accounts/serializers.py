@@ -42,6 +42,7 @@ class UserSerializer(serializers.ModelSerializer):
             "avatar",
             "position",
             "department",
+            "order_visibility",
             "org_unit",
             "job_position",
             "manager",
@@ -60,7 +61,7 @@ class UserSerializer(serializers.ModelSerializer):
             "created_at",
             "roles",
         ]
-        read_only_fields = ["org_unit", "job_position", "id", "email", "status", "last_login", "created_at"]
+        read_only_fields = ["order_visibility", "org_unit", "job_position", "id", "email", "status", "last_login", "created_at"]
 
     def to_representation(self, instance):
         from accounts.absence import effective_absence
@@ -158,7 +159,8 @@ class UserPreferenceSerializer(serializers.ModelSerializer):
         return value.upper()
 
     def validate_notification_channels(self, value):
-        return self._booleans(value)
+        value = self._booleans(value)
+        return {**value, "incrm": True}
 
     def validate_notification_categories(self, value):
         return self._booleans(value)

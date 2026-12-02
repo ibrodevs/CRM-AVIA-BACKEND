@@ -12,7 +12,7 @@ from accounts.permissions import has_permission
 from common.audit import audit
 from common.errors import ApiError
 from common.pagination import DefaultPagination
-from notifications.models import Notification
+from notifications.routing import create_routed_notification
 
 
 class AbsenceSerializer(serializers.ModelSerializer):
@@ -36,7 +36,7 @@ class AbsenceSerializer(serializers.ModelSerializer):
 
 
 def notify(user, row, title):
-    Notification.objects.create(tenant_id=row.user.tenant_id, user=user, source='accounts', event_type='accounts.absence', title=title, body=f'{row.user.get_full_name()}: {row.get_kind_display()}, {row.starts_on:%d.%m.%Y} — {row.ends_on:%d.%m.%Y}' + (f' · {row.decision_comment}' if row.decision_comment else ''), resource_type='absence', resource_id=str(row.pk), deep_link='profile', priority='high' if row.status == 'pending' else 'medium')
+    create_routed_notification(tenant_id=row.user.tenant_id, user=user, source='accounts', event_type='accounts.absence', title=title, body=f'{row.user.get_full_name()}: {row.get_kind_display()}, {row.starts_on:%d.%m.%Y} — {row.ends_on:%d.%m.%Y}' + (f' · {row.decision_comment}' if row.decision_comment else ''), resource_type='absence', resource_id=str(row.pk), deep_link='profile', priority='high' if row.status == 'pending' else 'medium')
 
 
 def effective_absence(user):

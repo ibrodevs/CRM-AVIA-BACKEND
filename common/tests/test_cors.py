@@ -2,6 +2,12 @@ import pytest
 from rest_framework.test import APIClient
 
 
+@pytest.fixture(autouse=True)
+def public_api_cors(settings):
+    # Local deployment allowlists must not change the contract under test.
+    settings.CORS_ALLOW_ALL_ORIGINS = True
+
+
 @pytest.mark.parametrize("origin", ["https://external.example", "http://localhost:5173", "null"])
 @pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])
 def test_external_preflight_allows_api_headers_without_login(origin, method):

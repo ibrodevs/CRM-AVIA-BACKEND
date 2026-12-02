@@ -7,7 +7,7 @@ from common.models import OutboxEvent
 from common.outbox_processors import outbox_processor
 from common.scheduled import scheduled_task
 from notifications.messages import render_body, render_title
-from notifications.models import DeadlineThreshold, Notification, NotificationDelivery, NotificationRule
+from notifications.models import DeadlineThreshold, Notification, NotificationRule
 
 _KIND_LABELS = {"avia": "Авиа", "rail": "ЖД", "hotel": "Гостиницы", "transfer": "Трансферы", "visa": "Визы", "insurance": "Страхование"}
 _ACTION_LABELS = {"book": "Бронирование", "manual_booked": "Бронирование", "issue": "Выписка", "manual_issued": "Выписка", "cancel": "Отмена", "exchange": "Обмен", "refund": "Возврат", "cancellation": "Отмена", "document_generated": "Корректировка документов", "document_sent": "Отправка документов клиенту"}
@@ -49,7 +49,7 @@ def _preference_keys(event):
 @outbox_processor("*")
 def create_notifications(event: OutboxEvent) -> None:
     """Применяет NotificationRule к событию и создаёт персональные уведомления."""
-    if event.tenant_id is None or event.event_type.startswith("notification."):
+    if event.tenant_id is None or event.event_type.startswith("notification.") or event.event_type == "task.assigned":
         return
     category, specific = _preference_keys(event)
     rules = NotificationRule.objects.filter(
@@ -67,7 +67,6 @@ def create_notifications(event: OutboxEvent) -> None:
 
             preference = UserPreference.objects.filter(user=user).first()
             categories = preference.notification_categories if preference else {}
-            channels = preference.notification_channels if preference else {}
             if (specific and categories.get(specific) is False) or (not specific and category and categories.get(category) is False):
                 continue
             notification = Notification.objects.create(
@@ -81,9 +80,8 @@ def create_notifications(event: OutboxEvent) -> None:
                 resource_type=event.resource_type,
                 resource_id=event.resource_id,
             )
-            for channel in rule.channels or ["desktop"]:
-                if channels.get(channel, True):
-                    NotificationDelivery.objects.create(notification=notification, channel=channel)
+            from notifications.routing import queue_deliveries
+            queue_deliveries(notification, category=category or "other", rule_channels=rule.channels or ["desktop"])
             from common.outbox import emit_event
 
             emit_event(
@@ -146,7 +144,7 @@ def check_deadlines() -> str:
                 recipient=recipient,
             )
             if was_created:
-                Notification.objects.create(
+                notification = Notification.objects.create(
                     tenant_id=service.tenant_id,
                     user=recipient,
                     priority="critical" if threshold == "2h" else "high",
@@ -157,6 +155,8 @@ def check_deadlines() -> str:
                     resource_type="OrderService",
                     resource_id=str(service.pk),
                 )
+                from notifications.routing import queue_deliveries
+                queue_deliveries(notification, category="overdue")
                 created += 1
 
     overdue = OrderService.objects.filter(
@@ -175,7 +175,7 @@ def check_deadlines() -> str:
             recipient=recipient,
         )
         if was_created:
-            Notification.objects.create(
+            notification = Notification.objects.create(
                 tenant_id=service.tenant_id,
                 user=recipient,
                 priority="critical",
@@ -186,5 +186,7 @@ def check_deadlines() -> str:
                 resource_type="OrderService",
                 resource_id=str(service.pk),
             )
+            from notifications.routing import queue_deliveries
+            queue_deliveries(notification, category="overdue")
             created += 1
     return f"created {created} deadline notifications"

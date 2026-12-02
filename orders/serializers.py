@@ -149,6 +149,10 @@ class ParticipantSerializer(serializers.ModelSerializer):
 
 
 class OrderTaskSerializer(serializers.ModelSerializer):
+    status = serializers.ChoiceField(choices=["open", "in_progress", "completed", "cancelled"], required=False)
+    priority = serializers.ChoiceField(choices=["low", "normal", "high", "critical"], required=False)
+    order = serializers.UUIDField(source="order_id", read_only=True)
+    order_number = serializers.CharField(source="order.number", read_only=True)
     assignee_name = serializers.SerializerMethodField()
     assignee_email = serializers.EmailField(source="assignee.email", read_only=True)
 
@@ -156,6 +160,8 @@ class OrderTaskSerializer(serializers.ModelSerializer):
         model = OrderTask
         fields = [
             "id",
+            "order",
+            "order_number",
             "title",
             "description",
             "assignee",
@@ -192,7 +198,22 @@ class OrderTaskSerializer(serializers.ModelSerializer):
 class OrderListSerializer(serializers.ModelSerializer):
     client_name = serializers.SerializerMethodField()
     operator_name = serializers.CharField(source="operator.get_full_name", read_only=True, default="")
-    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    status_display = serializers.SerializerMethodField()
+    status_color = serializers.SerializerMethodField()
+
+    def _status_info(self, obj):
+        from orders.workflow import workflow_for
+        if not hasattr(self, "_workflow_catalogs"):
+            self._workflow_catalogs = {}
+        if obj.tenant_id not in self._workflow_catalogs:
+            self._workflow_catalogs[obj.tenant_id] = {s["code"]: s for s in workflow_for(obj.tenant_id)["statuses"]}
+        return self._workflow_catalogs[obj.tenant_id].get(obj.status, {"name": obj.get_status_display(), "color": "#64748b"})
+
+    def get_status_display(self, obj):
+        return self._status_info(obj)["name"]
+
+    def get_status_color(self, obj):
+        return self._status_info(obj)["color"]
     services_count = serializers.SerializerMethodField()
     total_amount = serializers.SerializerMethodField()
     totals_by_currency = serializers.SerializerMethodField()
@@ -206,6 +227,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             "request_type",
             "status",
             "status_display",
+            "status_color",
             "stage",
             "priority",
             "client_person",

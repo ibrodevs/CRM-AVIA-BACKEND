@@ -139,6 +139,33 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_ROOT = BASE_DIR / "media"
 
+# Local checkouts retain their files. The contract deployment explicitly uses
+# private S3-compatible storage shared by web and Celery workers.
+MEDIA_STORAGE = env("MEDIA_STORAGE", default="local")
+if MEDIA_STORAGE not in {"local", "s3"}:
+    raise ValueError("MEDIA_STORAGE must be local or s3")
+if MEDIA_STORAGE == "s3":
+    STORAGES = {
+        "default": {
+            "BACKEND": "storages.backends.s3.S3Storage",
+            "OPTIONS": {
+                "bucket_name": env("S3_BUCKET_NAME"),
+                "access_key": env("S3_ACCESS_KEY"),
+                "secret_key": env("S3_SECRET_KEY"),
+                "endpoint_url": env("S3_ENDPOINT_URL"),
+                "region_name": env("S3_REGION_NAME", default="us-east-1"),
+                "addressing_style": "path",
+                "signature_version": "s3v4",
+                "default_acl": None,
+                "querystring_auth": True,
+                "querystring_expire": 300,
+                "file_overwrite": False,
+                "max_memory_size": 5 * 1024 * 1024,
+            },
+        },
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
+
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
@@ -222,6 +249,8 @@ TELEGRAM_API_URL = env("TELEGRAM_API_URL", default="https://api.telegram.org")
 WHATSAPP_API_URL = env("WHATSAPP_API_URL", default="")
 WHATSAPP_API_TOKEN = env("WHATSAPP_API_TOKEN", default="")
 
+MAX_BOT_TOKEN = env("MAX_BOT_TOKEN", default="")
+MAX_BOT_API_URL = env("MAX_BOT_API_URL", default="https://platform-api2.max.ru")
 MAX_API_URL = env("MAX_API_URL", default="")
 MAX_API_TOKEN = env("MAX_API_TOKEN", default="")
 
@@ -246,6 +275,22 @@ JOB_RUNNER = {
     "STALE_AFTER_SECONDS": env.int("JOB_STALE_AFTER_SECONDS", default=180),
     "DEFAULT_MAX_ATTEMPTS": env.int("JOB_DEFAULT_MAX_ATTEMPTS", default=5),
     "POLL_INTERVAL_SECONDS": env.float("JOB_POLL_INTERVAL_SECONDS", default=1.0),
+}
+
+# PostgreSQL remains the durable business-job ledger (progress, cancellation,
+# retries and tenant context). Celery/Redis execute its consumers and schedules.
+CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://127.0.0.1:6379/0")
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_SERIALIZER = "json"
+CELERY_RESULT_SERIALIZER = "json"
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_BROKER_CONNECTION_TIMEOUT = 5
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_BEAT_SCHEDULE = {
+    "consume-background-jobs": {"task": "common.consume_background_jobs", "schedule": 2.0},
+    "run-periodic-checks": {"task": "common.run_periodic_checks", "schedule": 60.0},
 }
 
 
