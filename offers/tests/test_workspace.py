@@ -70,7 +70,7 @@ def prepared(admin_client, order):  # noqa: F811
     path = f"/api/v1/proposals/{proposal['id']}"
     initial = admin_client.get(path + "/workspace/").json()
     saved = admin_client.put(
-        path + "/workspace/", {"version": initial["version"], "draft": payload()}, format="json"
+        path + "/workspace/", {"version": initial["version"], "draft": {**payload(), "travellers": [{"person_id": order["client_person"], "source": {"type": "person"}}]}}, format="json"
     )
     assert saved.status_code == 200, saved.json()
     published = admin_client.post(path + "/publish/", {"version": saved.json()["version"]}, format="json")

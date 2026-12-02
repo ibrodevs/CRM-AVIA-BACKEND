@@ -58,7 +58,11 @@ class WorkspaceView(APIView):
                 defaults={"payload": workspace.draft, "created_by": request.user},
             )
             workspace.draft = normalize(
-                request.data.get("draft"), proposal, previous=previous, allow_incomplete=True
+                request.data.get("draft"),
+                proposal,
+                previous=previous,
+                allow_incomplete=True,
+                user=request.user,
             )
             workspace.version += 1
             workspace.save()
@@ -85,7 +89,7 @@ class WorkspacePublishView(APIView):
             from offers.internal_approval import require_internal
 
             require_internal(workspace, request.user)
-            payload = normalize(workspace.draft, proposal, previous=workspace.draft)
+            payload = normalize(workspace.draft, proposal, previous=workspace.draft, user=request.user)
             if (
                 not payload["title"]
                 or not all_options(payload)
@@ -260,6 +264,35 @@ class WorkspaceServicesView(APIView):
             validate_selection(
                 payload, selection.get("option_ids", []), selection.get("package_id"), checked=True
             )
+            from offers.travellers import normalize_travellers
+            from orders.models import OrderParticipant
+            from services.models import ServicePassenger
+
+            # Recheck live membership/access before linking approved people to the target order.
+            roster = normalize_travellers(
+                payload.get("travellers", []), proposal, user=request.user, required=True
+            )
+            participant_by_person = {}
+            for person in roster:
+                participant = (
+                    OrderParticipant.objects.filter(
+                        tenant_id=proposal.tenant_id,
+                        order=proposal.order,
+                        person_id=person["person_id"],
+                        archived_at__isnull=True,
+                    )
+                    .exclude(status="removed")
+                    .first()
+                )
+                if participant is None:
+                    participant = OrderParticipant.objects.create(
+                        tenant_id=proposal.tenant_id,
+                        order=proposal.order,
+                        person_id=person["person_id"],
+                        role="passenger",
+                        created_by=request.user,
+                    )
+                participant_by_person[person["person_id"]] = participant
             bound = {}
             for event in workspace.interactions.filter(action="services_prepared").order_by("id"):
                 bound.update(event.data.get("services", {}))
@@ -320,6 +353,24 @@ class WorkspaceServicesView(APIView):
                         else Decimal(0),
                         created_by=request.user,
                     )
+                person_ids = row.get("traveller_ids", list(participant_by_person))
+                wanted = {participant_by_person[pid].pk for pid in person_ids}
+                existing_ids = set(
+                    service.passengers.filter(archived_at__isnull=True).values_list(
+                        "participant_id", flat=True
+                    )
+                )
+                if service.status not in {"proposed", "approval"} and existing_ids != wanted:
+                    fail("Нельзя менять пассажиров уже забронированной услуги через КП")
+                if existing_ids and not existing_ids.issubset(wanted):
+                    fail("Услуга уже назначена другому составу. Проверьте пассажиров услуги")
+                for pid in person_ids:
+                    ServicePassenger.objects.get_or_create(
+                        tenant_id=proposal.tenant_id,
+                        service=service,
+                        participant=participant_by_person[pid],
+                        defaults={"created_by": request.user},
+                    )
                 service.provider_snapshot = {
                     **(service.provider_snapshot or {}),
                     "proposal_approval": {
@@ -353,7 +404,7 @@ class WorkspaceRestoreDraftView(APIView):
                 defaults={"payload": workspace.draft, "created_by": request.user},
             )
             workspace.draft = normalize(
-                source.payload, proposal, previous=workspace.draft, allow_incomplete=True
+                source.payload, proposal, previous=workspace.draft, allow_incomplete=True, user=request.user
             )
             for row in all_options(workspace.draft).values():
                 row["checked_at"] = None

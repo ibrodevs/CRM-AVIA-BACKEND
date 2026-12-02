@@ -131,6 +131,9 @@ def seed(proposal):
         "intro": "",
         "recipient": proposal.recipient,
         "route": text(proposal.brief.get("route", ""), 500),
+        "travellers": proposal.brief.get("travellers", []),
+        "contact_ref": proposal.brief.get("contact_ref"),
+        "payer_ref": proposal.brief.get("payer_ref"),
         "travel_start": "",
         "travel_end": "",
         "currency": proposal.currency,
@@ -148,7 +151,7 @@ def workspace_for(proposal):
     return workspace
 
 
-def normalize(raw, proposal, *, previous=None, allow_incomplete=False):
+def normalize(raw, proposal, *, previous=None, allow_incomplete=False, user=None):
     if not isinstance(raw, dict):
         fail("Некорректная форма КП")
     currency = text(raw.get("currency", proposal.currency), 3).upper()
@@ -193,6 +196,20 @@ def normalize(raw, proposal, *, previous=None, allow_incomplete=False):
         "groups": [],
         "packages": [],
     }
+    from offers.travellers import normalize_role, normalize_travellers
+
+    payload["travellers"] = normalize_travellers(
+        raw.get("travellers", (previous or {}).get("travellers", [])),
+        proposal,
+        user=user,
+        required=not allow_incomplete,
+    )
+    payload["traveller_count"] = len(payload["travellers"])
+    for role in ("contact", "payer"):
+        key = role + "_ref"
+        payload[key] = normalize_role(
+            raw.get(key, (previous or {}).get(key)), proposal, contact=role == "contact"
+        )
     reference = raw.get("recipient_ref")
     if reference:
         if not isinstance(reference, dict) or reference.get("type") not in {"person", "company"}:
@@ -207,7 +224,15 @@ def normalize(raw, proposal, *, previous=None, allow_incomplete=False):
         payload["recipient_ref"] = {"type": reference["type"], "id": str(reference["id"])}
     policy_id = raw.get("policy_id")
     if policy_id:
-        company_id = proposal.order.client_company_id if proposal.order_id else None
+        company_id = next(
+            (
+                person["source"]["id"]
+                for person in payload["travellers"]
+                if person["source"]["type"] == "organization"
+            ),
+            None,
+        )
+        company_id = company_id or (proposal.order.client_company_id if proposal.order_id else None)
         company_id = company_id or (
             reference.get("id") if reference and reference.get("type") == "company" else None
         )
@@ -303,6 +328,16 @@ def normalize(raw, proposal, *, previous=None, allow_incomplete=False):
                 "checked_at": None,
                 "check_source": "manual",
             }
+            traveller_ids = option.get("traveller_ids")
+            if traveller_ids is not None:
+                roster_ids = {person["person_id"] for person in payload["travellers"]}
+                if not isinstance(traveller_ids, list) or any(
+                    not isinstance(pid, str) or pid not in roster_ids for pid in traveller_ids
+                ):
+                    fail("Пассажиры варианта должны входить в состав командируемых КП")
+                if not traveller_ids and not allow_incomplete:
+                    fail("Выберите командируемых для варианта услуги")
+                row["traveller_ids"] = list(dict.fromkeys(traveller_ids))
             for relation in ("requires", "excludes"):
                 refs = option.get(relation, [])
                 if not isinstance(refs, list) or any(not isinstance(ref, str) for ref in refs):
@@ -505,6 +540,9 @@ def serialize(workspace, *, public=False, user=None):
     if public:
         if not publication:
             fail("Предложение ещё не опубликовано", "NOT_FOUND", 404)
+        payload.pop("travellers", None)
+        payload.pop("contact_ref", None)
+        payload.pop("payer_ref", None)
         payload.pop("recipient_ref", None)
         payload.pop("policy_id", None)
         payload.pop("policy_snapshot", None)

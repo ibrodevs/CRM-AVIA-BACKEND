@@ -62,6 +62,7 @@ class ProposalSerializer(serializers.ModelSerializer):
 
     def get_interactive(self, obj):
         from offers.workspace import workspace_summary
+
         return workspace_summary(obj)
 
     variants = ProposalVariantSerializer(many=True, read_only=True)
@@ -163,7 +164,8 @@ class ProposalListCreateView(GenericAPIView):
     def get(self, request):
         qs = (
             Proposal.objects.filter(tenant_id=request.user.tenant_id, archived_at__isnull=True)
-            .prefetch_related("variants__items").select_related("workspace")
+            .prefetch_related("variants__items")
+            .select_related("workspace")
             .order_by("-created_at")
         )
         if order_id := request.query_params.get("order"):
@@ -186,6 +188,21 @@ class ProposalListCreateView(GenericAPIView):
                 number=ProposalNumberCounter.next_number(request.user.tenant_id),
                 created_by=request.user,
             )
+            if "travellers" in proposal.brief:
+                from offers.travellers import normalize_role, normalize_travellers
+
+                proposal.brief = {
+                    **proposal.brief,
+                    "travellers": normalize_travellers(
+                        proposal.brief["travellers"], proposal, user=request.user, required=True
+                    ),
+                }
+                for role in ("contact", "payer"):
+                    key = role + "_ref"
+                    proposal.brief[key] = normalize_role(
+                        proposal.brief.get(key), proposal, contact=role == "contact"
+                    )
+                proposal.save(update_fields=["brief"])
             for index, variant in enumerate(request.data.get("variants", []), start=1):
                 variant_obj = ProposalVariant.objects.create(
                     tenant_id=request.user.tenant_id,
