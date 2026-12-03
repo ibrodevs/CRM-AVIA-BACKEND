@@ -2,6 +2,7 @@ from django.urls import path
 
 from crm import views as v
 from crm.company_finance_safe_view import CompanyFinancialConditionsView
+from crm.company_lookup import CompanyLookupView
 from crm.employee_views import EmployeeDetailView, EmployeeListView, EmployeeOrdersView
 from crm.fee_resolution_views import ServiceFeeResolveView
 from crm.merge_views import PersonMergeView
@@ -28,6 +29,7 @@ urlpatterns = [
     path("clients/<uuid:client_id>/", v.ClientDetailView.as_view(), name="client-detail"),
     path("clients/", v.ClientListCreateView.as_view(), name="client-list"),
     path("companies/", v.CompanyListCreateView.as_view(), name="company-list"),
+    path("companies/lookup/", CompanyLookupView.as_view(), name="company-lookup"),
     path("companies/<uuid:company_id>/", v.CompanyDetailView.as_view(), name="company-detail"),
     path(
         "companies/<uuid:company_id>/financial-conditions/",

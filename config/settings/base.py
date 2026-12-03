@@ -13,6 +13,7 @@ environ.Env.read_env(BASE_DIR / ".env")
 SECRET_KEY = env("DJANGO_SECRET_KEY", default="insecure-dev-only-key-change-me-0123456789abcdef")
 DEBUG = False
 ALLOWED_HOSTS: list[str] = env.list("DJANGO_ALLOWED_HOSTS", default=[])
+DADATA_API_TOKEN = env("DADATA_API_TOKEN", default="")
 
 
 DJANGO_APPS = [
