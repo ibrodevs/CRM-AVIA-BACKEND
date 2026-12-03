@@ -209,10 +209,10 @@ class OrderListSerializer(serializers.ModelSerializer):
             self._workflow_catalogs[obj.tenant_id] = {s["code"]: s for s in workflow_for(obj.tenant_id)["statuses"]}
         return self._workflow_catalogs[obj.tenant_id].get(obj.status, {"name": obj.get_status_display(), "color": "#64748b"})
 
-    def get_status_display(self, obj):
+    def get_status_display(self, obj) -> str:
         return self._status_info(obj)["name"]
 
-    def get_status_color(self, obj):
+    def get_status_color(self, obj) -> str:
         return self._status_info(obj)["color"]
     services_count = serializers.SerializerMethodField()
     total_amount = serializers.SerializerMethodField()
@@ -260,7 +260,7 @@ class OrderListSerializer(serializers.ModelSerializer):
     def get_services_count(self, obj) -> int:
         return len(self._services(obj))
 
-    def get_totals_by_currency(self, obj):
+    def get_totals_by_currency(self, obj) -> list[dict]:
         from decimal import Decimal
 
         totals = {}
@@ -270,7 +270,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             totals[service.currency] = totals.get(service.currency, Decimal(0)) + (service.client_total or 0)
         return [money_dict(amount, currency) for currency, amount in sorted(totals.items())]
 
-    def get_total_amount(self, obj):
+    def get_total_amount(self, obj) -> str:
         # The scalar is denominated in base_currency; other currencies stay separate.
         return next((row["amount"] for row in self.get_totals_by_currency(obj)
                      if row["currency"] == obj.base_currency), "0.00")

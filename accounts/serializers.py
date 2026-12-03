@@ -93,7 +93,7 @@ class UserSerializer(serializers.ModelSerializer):
     def get_roles(self, obj) -> list[str]:
         return [ur.role.code for ur in obj.user_roles.all()]
 
-    def get_avatar(self, obj):
+    def get_avatar(self, obj) -> str | None:
         # Ссылка на файл, а не имя в хранилище: по имени интерфейс картинку
         # показать не может. ?v= меняется вместе с файлом и сбрасывает кэш.
         return f"/api/v1/users/{obj.id}/avatar/?v={obj.avatar.name}" if obj.avatar else None
@@ -113,7 +113,7 @@ class MeSerializer(UserSerializer):
     def get_permissions(self, obj) -> list[str]:
         return sorted(user_permission_codes(obj))
 
-    def get_avatar(self, obj):
+    def get_avatar(self, obj) -> str | None:
         return f"/api/v1/me/avatar/?v={obj.avatar.name}" if obj.avatar else None
 
     def get_service_access(self, obj):

@@ -2,6 +2,7 @@ from django.urls import path
 
 from accounts import views as v
 from accounts.absence import AbsenceDecisionView, AbsenceListView
+from accounts.directory import StaffDirectoryView
 from accounts.messenger_bindings import MessengerBindingsView, MessengerBindingView
 from accounts.order_access import UserOrderAccessView
 from accounts.org_structure import (
@@ -14,6 +15,7 @@ from accounts.org_structure import (
 from accounts.profile_views import MyStatisticsView
 
 urlpatterns = [
+    path("user-directory/", StaffDirectoryView.as_view(), name="user-directory"),
     path("users/<uuid:user_id>/order-visibility/", UserOrderAccessView.as_view()),
     path("org-structure/catalog/<str:kind>/<int:entry_id>/reject/", OrgCatalogDecisionView.as_view()),
     path("org-structure/", OrgStructureView.as_view()),

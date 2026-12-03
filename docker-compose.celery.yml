@@ -1,0 +1,37 @@
+# Celery/Redis execution without changing the current media backend.
+# docker compose -f docker-compose.prod.yml -f docker-compose.celery.yml ...
+x-celery-env: &celery-env
+  CELERY_BROKER_URL: redis://redis:6379/0
+
+services:
+  redis:
+    image: ${REDIS_IMAGE:-redis:7.4-alpine}
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  web:
+    environment: *celery-env
+
+  jobs:
+    environment: *celery-env
+    command: ["celery", "-A", "config", "worker", "--loglevel=INFO", "--concurrency=2"]
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  scheduler:
+    environment: *celery-env
+    command: ["celery", "-A", "config", "beat", "--loglevel=INFO", "--schedule=/tmp/travelhub-celerybeat"]
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  redisdata:

@@ -215,8 +215,16 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "SCHEMA_PATH_PREFIX": "/api/v1",
     "COMPONENT_SPLIT_REQUEST": True,
+    "ENUM_NAME_OVERRIDES": {
+        "OrderStatusEnum": "common.schema_choices.ORDER_STATUS_CHOICES",
+        "OrderPriorityEnum": "common.schema_choices.ORDER_PRIORITY_CHOICES",
+        "BusinessStatusEnum": "common.schema_choices.BUSINESS_STATUS_CHOICES",
+    },
 }
 
+
+# Container probes stay local HTTP; application traffic is redirected to HTTPS in production.
+SECURE_REDIRECT_EXEMPT = [r"^health/(live|ready)/$"]
 
 BUSINESS_TIMEZONE = TIME_ZONE
 BASE_CURRENCY = env("BASE_CURRENCY", default="USD")

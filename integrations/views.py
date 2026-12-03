@@ -48,7 +48,7 @@ class IncidentSerializer(serializers.ModelSerializer):
             "timeline",
         ]
 
-    def get_timeline(self, obj):
+    def get_timeline(self, obj) -> list[dict]:
         return [
             {
                 "id": entry.id,

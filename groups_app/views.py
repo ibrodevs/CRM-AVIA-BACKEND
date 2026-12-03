@@ -6,6 +6,7 @@ from zipfile import BadZipFile
 from django.db import transaction
 from django.http import HttpResponse
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework import status as http
 from rest_framework.generics import GenericAPIView
@@ -34,6 +35,7 @@ from orders.models import OrderParticipant
 from orders.selectors import get_order_or_404
 
 
+@extend_schema_field({"type": "array", "items": {"type": "object", "additionalProperties": True}})
 class RosterField(serializers.Field):
     def to_representation(self, value):
         rows = json.loads(value or "[]")

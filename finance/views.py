@@ -81,7 +81,7 @@ class ObligationSerializer(serializers.ModelSerializer):
     def get_outstanding(self, obj) -> str:
         return str(obj.outstanding_amount)
 
-    def get_client_name(self, obj):
+    def get_client_name(self, obj) -> str:
         if not obj.order_id:
             return None
         if obj.order.client_company_id:
@@ -156,10 +156,10 @@ class PaymentSerializer(serializers.ModelSerializer):
     def get_allocations(self, obj) -> list[dict[str, str]]:
         return [{"obligation": str(a.obligation_id), "amount": str(a.amount)} for a in obj.allocations.all()]
 
-    def get_payer_person_name(self, obj):
+    def get_payer_person_name(self, obj) -> str:
         return obj.payer_person.full_name if obj.payer_person_id else None
 
-    def get_payer_company_name(self, obj):
+    def get_payer_company_name(self, obj) -> str:
         return str(obj.payer_company) if obj.payer_company_id else None
 
     def validate(self, attrs):

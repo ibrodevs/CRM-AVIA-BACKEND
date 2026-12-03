@@ -18,6 +18,22 @@ class SessionAwareJWTScheme(OpenApiAuthenticationExtension):
         }
 
 
+class IntegrationKeyScheme(OpenApiAuthenticationExtension):
+    target_class = "accounts.api_keys.IntegrationKeyAuthentication"
+    name = ["integrationToken", "integrationKey"]
+
+    def get_security_definition(self, auto_schema):  # noqa: ARG002
+        return [
+            {
+                "type": "apiKey",
+                "in": "header",
+                "name": header,
+                "description": "Оба заголовка обязательны; ключ разрешает только выбранные разделы для чтения.",
+            }
+            for header in ("X-API-Token", "X-API-Key")
+        ]
+
+
 class FallbackSerializer(serializers.Serializer):
     """Консервативная схема для командных APIView без declarative serializer.
 
@@ -29,7 +45,9 @@ class FallbackSerializer(serializers.Serializer):
 class SafeAutoSchema(AutoSchema):
     def get_operation_id(self) -> str:
         operation_id = super().get_operation_id()
-        if self.method == "GET" and "List" in self.view.__class__.__name__:
+        if self.method == "GET" and (
+            "List" in self.view.__class__.__name__ or "Collection" in self.view.__class__.__name__
+        ):
             suffix = "_retrieve"
             if operation_id.endswith(suffix):
                 return f"{operation_id.removesuffix(suffix)}_list"

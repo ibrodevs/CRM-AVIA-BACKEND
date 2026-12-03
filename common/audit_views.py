@@ -15,7 +15,7 @@ class AuditEventSerializer(serializers.ModelSerializer):
         fields = ["id", "actor", "actor_name", "occurred_at", "action", "resource_type", "resource_id", "reason", "request_id", "before", "after"]
         read_only_fields = fields
 
-    def get_actor_name(self, obj):
+    def get_actor_name(self, obj) -> str:
         return (obj.actor.get_full_name() or obj.actor.email) if obj.actor_id else "Система"
 
 

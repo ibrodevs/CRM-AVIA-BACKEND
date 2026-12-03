@@ -1,12 +1,14 @@
 import logging
 import signal
 import socket
+import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand
-from django.db import transaction
+from django.db import close_old_connections, connections, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -49,13 +51,44 @@ class Command(BaseCommand):
     def run_pass(self) -> bool:
         self.requeue_stale()
         claimed = self.claim_jobs()
-        for job in claimed:
-            if self.stopping:
-                self.release(job)
-                continue
-            self.execute_job(job)
-        outbox_done = self.process_outbox()
+        with self.keep_claims_alive(claimed):
+            for job in claimed:
+                if self.stopping:
+                    self.release(job)
+                    continue
+                self.execute_job(job)
+            outbox_done = self.process_outbox()
         return bool(claimed) or outbox_done
+
+    @contextmanager
+    def keep_claims_alive(self, jobs):
+        if not jobs:
+            yield
+            return
+        stopped = threading.Event()
+        ids = [job.pk for job in jobs]
+        interval = max(0.1, min(self.cfg["HEARTBEAT_SECONDS"], self.cfg["STALE_AFTER_SECONDS"] / 3))
+
+        def heartbeat():
+            close_old_connections()
+            try:
+                while not stopped.wait(interval):
+                    try:
+                        BackgroundJob.objects.filter(
+                            pk__in=ids, status="running", locked_by=self.worker_id
+                        ).update(heartbeat_at=timezone.now())
+                    except Exception:
+                        logger.exception("job heartbeat failed", extra={"worker_id": self.worker_id})
+            finally:
+                connections["default"].close()
+
+        thread = threading.Thread(target=heartbeat, name="job-heartbeat", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stopped.set()
+            thread.join(timeout=5)
 
     def claim_jobs(self) -> list[BackgroundJob]:
         now = timezone.now()

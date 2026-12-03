@@ -48,8 +48,10 @@ def health_ready(request):  # noqa: ARG001
     stale_after = settings.JOB_RUNNER["STALE_AFTER_SECONDS"]
     if checks["database"] == "ok":
         running = BackgroundJob.objects.filter(status=BackgroundJob.Status.RUNNING)
-        stale = running.filter(heartbeat_at__lt=timezone.now() - timedelta(seconds=stale_after)).exists()
+        cutoff = timezone.now() - timedelta(seconds=stale_after)
+        stale = running.filter(Q(heartbeat_at__lt=cutoff) | Q(heartbeat_at__isnull=True, locked_at__lt=cutoff)).exists()
         checks["job_runner"] = "stale" if stale else "ok"
+        ok = ok and not stale
 
     return JsonResponse({"status": "ok" if ok else "fail", "checks": checks}, status=200 if ok else 503)
 

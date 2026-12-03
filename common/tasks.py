@@ -1,4 +1,5 @@
 """Celery entry points around the durable job ledger and transactional outbox."""
+
 import logging
 import socket
 import uuid
@@ -49,3 +50,13 @@ def consume_background_jobs():
 def run_periodic_checks():
     # This command already guards all scheduled handlers with an advisory lock.
     call_command("run_scheduled_jobs")
+
+
+@shared_task(name="common.operational_probe", ignore_result=True)
+def operational_probe(key):
+    """No suppliers, financial actions or user records: only a short-lived probe."""
+    from django.core.cache import cache
+
+    if not isinstance(key, str) or not key.startswith("operations:celery-probe:"):
+        raise ValueError("Invalid probe key")
+    cache.set(key, "ok", timeout=120)

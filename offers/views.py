@@ -60,7 +60,7 @@ class ProposalVariantSerializer(serializers.ModelSerializer):
 class ProposalSerializer(serializers.ModelSerializer):
     interactive = serializers.SerializerMethodField()
 
-    def get_interactive(self, obj):
+    def get_interactive(self, obj) -> dict:
         from offers.workspace import workspace_summary
 
         return workspace_summary(obj)

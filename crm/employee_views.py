@@ -21,7 +21,7 @@ class EmployeeRegistrySerializer(EmployeeSerializer):
         fields = [*EmployeeSerializer.Meta.fields, "company", "company_name", "department_name", "version"]
         read_only_fields = fields
 
-    def get_company_name(self, obj):
+    def get_company_name(self, obj) -> str:
         return str(obj.company)
 
 

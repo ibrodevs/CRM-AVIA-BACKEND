@@ -122,7 +122,7 @@ class ClientProfileSerializer(serializers.ModelSerializer):
 
     metrics = serializers.SerializerMethodField()
 
-    def get_metrics(self, obj):
+    def get_metrics(self, obj) -> dict:
         from crm.entity_metrics import customer_metrics
         return customer_metrics(obj.tenant_id, client_person=obj.person_id)
 
@@ -147,7 +147,7 @@ class ClientProfileSerializer(serializers.ModelSerializer):
 class CompanySerializer(serializers.ModelSerializer):
     metrics = serializers.SerializerMethodField()
 
-    def get_metrics(self, obj):
+    def get_metrics(self, obj) -> dict:
         from crm.entity_metrics import customer_metrics
         from crm.models import Contract, Employee
         return {**customer_metrics(obj.tenant_id, client_company=obj.id), "employees": Employee.objects.filter(company=obj, tenant_id=obj.tenant_id, archived_at__isnull=True, status="active").count(), "contracts": list(Contract.objects.filter(company=obj, tenant_id=obj.tenant_id, archived_at__isnull=True).values_list("number", flat=True))}

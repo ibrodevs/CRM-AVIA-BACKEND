@@ -23,7 +23,7 @@ services:
       retries: 20
 
   minio:
-    image: ${MINIO_IMAGE:-quay.io/minio/minio:latest}
+    image: ${MINIO_IMAGE:?set a reviewed MinIO image tag or digest}
     restart: unless-stopped
     command: server /data --console-address :9001
     environment:

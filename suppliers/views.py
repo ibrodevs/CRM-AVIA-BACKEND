@@ -20,7 +20,7 @@ from suppliers.models import Supplier, SupplierCredential, SupplierMarkupRule, S
 class SupplierSerializer(serializers.ModelSerializer):
     metrics = serializers.SerializerMethodField()
 
-    def get_metrics(self, obj):
+    def get_metrics(self, obj) -> dict:
         from crm.entity_metrics import supplier_metrics
         return supplier_metrics(obj)
 
