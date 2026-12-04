@@ -53,6 +53,8 @@ def registry_company(tax_id):
             "short_name": name.get("short_with_opf") or name.get("short") or "",
             "tax_id": tax_id,
             "okpo": data.get("okpo") or "",
+            "kpp": data.get("kpp") or "",
+            "ogrn": data.get("ogrn") or "",
             "legal_address": (data.get("address") or {}).get("unrestricted_value") or (data.get("address") or {}).get("value") or "",
             "director": (data.get("management") or {}).get("name") or "",
         }

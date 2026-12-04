@@ -64,7 +64,7 @@ def test_registry_normalization_and_no_secret_in_response():
     opener.open.return_value.__enter__.return_value = io.BytesIO(json.dumps(payload).encode())
     with patch('crm.company_lookup.build_opener', return_value=opener):
         result = registry_company('7707083893')
-    assert result == {'legal_name': 'ООО Тест', 'short_name': 'Тест', 'tax_id': '7707083893', 'okpo': '12345', 'legal_address': 'Москва', 'director': 'Иванов'}
+    assert result == {'legal_name': 'ООО Тест', 'short_name': 'Тест', 'tax_id': '7707083893', 'okpo': '12345', 'kpp':'', 'ogrn':'', 'legal_address': 'Москва', 'director': 'Иванов'}
     request = opener.open.call_args.args[0]
     assert request.full_url == 'https://suggestions.dadata.ru/suggestions/api/4_1/rs/findById/party'
     assert opener.open.call_args.kwargs['timeout'] == 8

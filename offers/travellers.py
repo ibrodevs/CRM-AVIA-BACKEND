@@ -3,6 +3,7 @@
 from django.core.exceptions import ValidationError
 
 from crm.models import Company, Employee, Person
+from crm.passenger_policy import employee_policy
 from orders.models import OrderParticipant
 
 
@@ -76,14 +77,9 @@ def normalize_travellers(raw, proposal, *, user=None, required=False, company_id
                     department_id=str(employee.department_id) if employee.department_id else None,
                     department=employee.department.name if employee.department_id else "",
                 )
-                if (
-                    employee.department_id
-                    and employee.department.travel_policy_id
-                    and employee.department.travel_policy.is_active
-                    and employee.department.travel_policy.archived_at is None
-                ):
-                    policy = employee.department.travel_policy
-                    origin.update(policy_id=str(policy.pk), policy_version=policy.policy_version)
+                policy, policy_source = employee_policy(employee)
+                if policy:
+                    origin.update(policy_id=str(policy.pk), policy_version=policy.policy_version, policy_source=policy_source)
             elif kind == "order":
                 if user is not None:
                     get_order_or_404(user, source_id)
@@ -129,10 +125,9 @@ def normalize_travellers(raw, proposal, *, user=None, required=False, company_id
                 "department_id": str(employee.department_id) if employee.department_id else None,
                 "department": employee.department.name if employee.department_id else "",
             }
-            if employee.department_id:
-                policy = employee.department.travel_policy
-                if policy and policy.is_active and policy.archived_at is None:
-                    origin.update(policy_id=str(policy.pk), policy_version=policy.policy_version)
+            policy, policy_source = employee_policy(employee)
+            if policy:
+                origin.update(policy_id=str(policy.pk), policy_version=policy.policy_version, policy_source=policy_source)
         contexts.add((kind, str(origin.get("id", ""))))
         if len(contexts) > 1:
             fail(

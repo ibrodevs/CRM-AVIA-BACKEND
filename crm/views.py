@@ -107,17 +107,19 @@ class PersonListCreateView(GenericAPIView):
     serializer_class = PersonSerializer
 
     def get(self, request):
-        qs = _tenant_qs(Person, request).order_by("surname", "given_name")
+        qs = _tenant_qs(Person, request).prefetch_related("documents", "loyalty_cards").order_by("surname", "given_name")
         params = request.query_params
         if q := params.get("q", "").strip():
-            qs = qs.filter(
-                Q(surname__icontains=q)
-                | Q(given_name__icontains=q)
-                | Q(latin_surname__icontains=q)
-                | Q(latin_given_name__icontains=q)
-                | Q(phone__icontains=q)
-                | Q(email__icontains=q)
-            )
+            names = Q()
+            for term in q.split():
+                names &= (Q(surname__icontains=term) | Q(given_name__icontains=term) | Q(middle_name__icontains=term)
+                          | Q(latin_surname__icontains=term) | Q(latin_given_name__icontains=term) | Q(latin_middle_name__icontains=term)
+                          | Q(phone__icontains=term) | Q(secondary_phone__icontains=term) | Q(email__icontains=term))
+            if has_permission(request.user, "crm.view_person_documents"):
+                digest = hashlib.sha256(q.replace(" ", "").upper().encode()).hexdigest()
+                document_people = PersonDocument.objects.filter(tenant_id=request.user.tenant_id, archived_at__isnull=True, number_hash=digest).values("person_id")
+                names |= Q(pk__in=document_people)
+            qs = qs.filter(names)
         if city := params.get("city"):
             qs = qs.filter(city__iexact=city)
         if person_status := params.get("status"):
@@ -273,7 +275,7 @@ class ClientListCreateView(GenericAPIView):
     serializer_class = ClientProfileSerializer
 
     def get(self, request):
-        qs = _tenant_qs(ClientProfile, request).select_related("person")
+        qs = _tenant_qs(ClientProfile, request).select_related("person").prefetch_related("person__documents", "person__loyalty_cards")
         params = request.query_params
         if q := params.get("q", "").strip():
             qs = qs.filter(
@@ -385,7 +387,7 @@ class CompanyEmployeesView(GenericAPIView):
 
     def get(self, request, company_id):
         company = _get_company(request, company_id)
-        qs = company.employees.filter(archived_at__isnull=True).select_related("person")
+        qs = company.employees.filter(archived_at__isnull=True, person__archived_at__isnull=True).select_related("person").prefetch_related("person__documents", "person__loyalty_cards")
         if q := request.query_params.get("q", "").strip():
             qs = qs.filter(Q(person__surname__icontains=q) | Q(person__given_name__icontains=q))
         page = self.paginate_queryset(qs.order_by("person__surname", "person__given_name", "id"))
@@ -724,7 +726,7 @@ class ClientDetailView(APIView):
 
     @transaction.atomic
     def patch(self, request, client_id):
-        profile = _tenant_qs(ClientProfile, request).select_related("person").filter(pk=client_id).first()
+        profile = _tenant_qs(ClientProfile, request).select_related("person").prefetch_related("person__documents", "person__loyalty_cards").filter(pk=client_id).first()
         if profile is None:
             raise ApiError(code="NOT_FOUND", message="Клиент не найден", status_code=404)
         data = request.data.copy()

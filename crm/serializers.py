@@ -21,6 +21,25 @@ from crm.models import (
 
 class PersonSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(read_only=True)
+    document_summary = serializers.SerializerMethodField()
+    loyalty_count = serializers.SerializerMethodField()
+
+    def get_document_summary(self, obj):
+        from django.utils import timezone
+        docs = [d for d in obj.documents.all() if not d.archived_at and d.status == "active"]
+        today = timezone.localdate()
+        return {"total": len(docs), "valid": sum(not d.expires_at or d.expires_at >= today for d in docs),
+                "expired": sum(bool(d.expires_at and d.expires_at < today) for d in docs)}
+
+    def get_loyalty_count(self, obj):
+        return sum(not card.archived_at and card.status == "active" for card in obj.loyalty_cards.all())
+
+    def validate_travel_preferences(self, value):
+        allowed = {"airlines", "seat", "baggage", "meal", "cabin", "hotels", "rail", "notes"}
+        if not isinstance(value, dict) or set(value) - allowed or any(not isinstance(v, str) or len(v) > 2000 for v in value.values()):
+            raise serializers.ValidationError("Некорректные travel-предпочтения")
+        return value
+
 
     class Meta:
         model = Person
@@ -30,6 +49,9 @@ class PersonSerializer(serializers.ModelSerializer):
             "given_name",
             "middle_name",
             "full_name",
+            "document_summary",
+            "loyalty_count",
+            "travel_preferences",
             "latin_surname",
             "latin_given_name",
             "latin_middle_name",
@@ -145,6 +167,12 @@ class ClientProfileSerializer(serializers.ModelSerializer):
 
 
 class CompanySerializer(serializers.ModelSerializer):
+    contacts = serializers.SerializerMethodField()
+
+    def get_contacts(self, obj):
+        return [{"person_id":str(c.person_id),"name":c.person.full_name,"role":c.role,"is_primary":c.is_primary}
+                for c in obj.contacts.filter(archived_at__isnull=True,person__archived_at__isnull=True).select_related("person")]
+
     metrics = serializers.SerializerMethodField()
 
     def get_metrics(self, obj) -> dict:
@@ -165,12 +193,15 @@ class CompanySerializer(serializers.ModelSerializer):
             "status",
             "tax_id",
             "okpo",
+            "kpp",
+            "ogrn",
             "vat_mode",
             "legal_address",
             "bank_name",
             "bank_account",
             "bank_account_masked",
             "metrics",
+            "contacts",
             "director",
             "phone",
             "email",
@@ -223,11 +254,24 @@ class DepartmentSerializer(serializers.ModelSerializer):
 
 
 class EmployeeSerializer(serializers.ModelSerializer):
+    policy_context = serializers.SerializerMethodField()
+
+    def get_policy_context(self, obj):
+        from crm.passenger_policy import employee_policy_context
+        from travel_policy.models import TravelPolicy
+        cache = getattr(self, '_passenger_company_contexts', None)
+        if cache is None:
+            self._passenger_company_contexts = cache = {}
+        if obj.company_id not in cache:
+            cache[obj.company_id] = (list(TravelPolicy.objects.filter(tenant_id=obj.tenant_id,company_id=obj.company_id,archived_at__isnull=True,is_active=True).order_by('-updated_at','-id')),
+                                     {d.pk:d for d in Department.objects.filter(company_id=obj.company_id,tenant_id=obj.tenant_id,archived_at__isnull=True)})
+        return employee_policy_context(obj, *cache[obj.company_id])
+
     person_detail = PersonSerializer(source="person", read_only=True)
 
     class Meta:
         model = Employee
-        fields = ["id", "person", "person_detail", "personnel_number", "department", "position", "status"]
+        fields = ["id", "person", "person_detail", "personnel_number", "category", "department", "position", "status", "policy_context"]
         read_only_fields = ["id"]
 
     def validate(self, attrs):

@@ -29,6 +29,7 @@ class Person(TenantModel):
     preferred_channel = models.CharField(max_length=32, blank=True)
     status = models.CharField(max_length=16, default="active")
     notes = models.TextField(blank=True)
+    travel_preferences = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = "crm_person"
@@ -154,6 +155,8 @@ class Company(TenantModel):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
     tax_id = models.CharField(max_length=32, blank=True)
     okpo = models.CharField(max_length=32, blank=True)
+    kpp = models.CharField(max_length=9, blank=True)
+    ogrn = models.CharField(max_length=15, blank=True)
     vat_mode = models.CharField(max_length=32, blank=True)
     legal_address = models.TextField(blank=True)
     bank_name = models.CharField(max_length=255, blank=True)
@@ -212,6 +215,7 @@ class Employee(TenantModel):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="employees")
     person = models.ForeignKey(Person, on_delete=models.PROTECT, related_name="employments")
     personnel_number = models.CharField(max_length=32, blank=True)
+    category = models.CharField(max_length=100, blank=True)
     department = models.ForeignKey(
         Department, null=True, blank=True, on_delete=models.SET_NULL, related_name="employees"
     )

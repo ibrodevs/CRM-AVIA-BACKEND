@@ -7,8 +7,11 @@ from crm.employee_views import EmployeeDetailView, EmployeeListView, EmployeeOrd
 from crm.fee_resolution_views import ServiceFeeResolveView
 from crm.merge_views import PersonMergeView
 from crm.person_document_ocr_view import PersonDocumentRecognizeView
+from crm.person_record_views import PersonDocumentDetailView, PersonLoyaltyCardDetailView
 
 urlpatterns = [
+    path("persons/<uuid:person_id>/documents/<uuid:document_id>/", PersonDocumentDetailView.as_view(), name="person-document-detail"),
+    path("persons/<uuid:person_id>/loyalty-cards/<uuid:card_id>/", PersonLoyaltyCardDetailView.as_view(), name="person-loyalty-detail"),
     path("employees/", EmployeeListView.as_view(), name="employee-list"),
     path("employees/<uuid:employee_id>/", EmployeeDetailView.as_view(), name="employee-detail"),
     path("employees/<uuid:employee_id>/orders/", EmployeeOrdersView.as_view(), name="employee-orders"),

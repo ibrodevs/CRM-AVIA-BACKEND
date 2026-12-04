@@ -40,9 +40,11 @@ class OrderListCreateView(GenericAPIView):
             .prefetch_related("services")
             .order_by("-created_at")
         )
+        if request.query_params.get("people_picker") == "1":
+            qs = qs.prefetch_related("participants__person")
         qs = filter_orders(qs, request.query_params)
         page = self.paginate_queryset(qs)
-        return self.get_paginated_response(OrderListSerializer(page, many=True).data)
+        return self.get_paginated_response(OrderListSerializer(page, many=True, context={"passenger_picker":request.query_params.get("people_picker") == "1"}).data)
 
     def post(self, request):
         if not has_permission(request.user, "orders.create"):
@@ -312,7 +314,7 @@ class OrderOverviewView(APIView):
         if order is None:
             raise ApiError(code="NOT_FOUND", message="Заказ не найден", status_code=404)
         from documents.hotel_certificate import hotel_capabilities
-        from services.travel_presentation import service_itinerary, service_booking_reference, service_fare
+        from services.travel_presentation import service_booking_reference, service_fare, service_itinerary
 
         services_summary = [
             {

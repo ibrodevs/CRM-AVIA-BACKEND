@@ -219,11 +219,39 @@ class OrderListSerializer(serializers.ModelSerializer):
     totals_by_currency = serializers.SerializerMethodField()
     service_kind = serializers.SerializerMethodField()
 
+    passenger_picker = serializers.SerializerMethodField()
+
+    def get_passenger_picker(self, obj):
+        if not self.context.get('passenger_picker'):
+            return None
+        members = [m for m in obj.participants.all() if not m.archived_at and m.status != 'removed' and m.person_id]
+        services = [s for s in obj.services.all() if not s.archived_at]
+        references = []
+        def collect(value, depth=0):
+            if depth > 8 or len(references) >= 30:
+                return
+            if isinstance(value, dict):
+                for key, entry in value.items():
+                    if str(key).lower() in {'pnr', 'record_locator', 'ticket_number', 'ticketnumber', 'ticket_no'} and isinstance(entry, (str, int)):
+                        references.append(str(entry))
+                    elif isinstance(entry, (dict, list)):
+                        collect(entry, depth + 1)
+            elif isinstance(value, list):
+                for entry in value[:100]:
+                    collect(entry, depth + 1)
+        for service in services:
+            collect(service.provider_snapshot)
+        return {'people_count':len({m.person_id for m in members}), 'people':[m.person.full_name for m in members],
+                'route':' · '.join(s.title for s in services[:4]), 'references': references,
+                'starts_at':obj.planned_start.isoformat() if obj.planned_start else next((s.starts_at.isoformat() for s in services if s.starts_at),''),
+                'ends_at':obj.planned_end.isoformat() if obj.planned_end else next((s.ends_at.isoformat() for s in reversed(services) if s.ends_at),'')}
+
     class Meta:
         model = Order
         fields = [
             "id",
             "number",
+            "passenger_picker",
             "request_type",
             "status",
             "status_display",
