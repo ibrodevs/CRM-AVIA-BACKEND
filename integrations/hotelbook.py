@@ -421,6 +421,16 @@ class HotelbookAdapter(ProviderAdapter):
             if len(batch) < 5000:
                 cache.set(key, rows, self.dictionary_ttl)
                 return rows
+            if credential.environment in ("sandbox", "test") and resource == "geo/cities":
+                # Sandbox can only book TEST_HOTELS. Downloading the worldwide
+                # city dictionary here can occupy the shared worker for minutes
+                # before discovering there are no test hotels in that city.
+                # A partial dictionary must never be cached as a complete one.
+                raise AdapterError(
+                    "TEST_HOTEL_REQUIRED",
+                    "В тестовом режиме выберите конкретный тестовый отель из подсказок",
+                    category="validation",
+                )
         raise AdapterError("INVALID_RESPONSE", "Hotelbook: превышен лимит страниц словаря")
 
     def _country_id(self, ctx, config, code):

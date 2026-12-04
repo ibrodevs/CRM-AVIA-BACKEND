@@ -1300,3 +1300,35 @@ def test_missing_search_penalties_are_loaded_from_details_before_booking(tenant,
     assert detailed["snapshot"]["fare"]["isRemarkFreeFormAllowed"] is True
     assert detailed["snapshot"]["hotelbook"]["terms_source"] == "details"
     assert not any(call[1].endswith("/hotel/gateway/book") for call in gateway.calls)
+
+
+def test_sandbox_city_lookup_is_bounded_and_never_caches_a_partial_dictionary(
+    tenant, hb_supplier, gateway, monkeypatch
+):
+    adapter = get_adapter("hotelbook")
+    ctx = context(tenant, hb_supplier)
+    credential, config = adapter._config(ctx)
+    calls = []
+
+    def request(*args):
+        calls.append(args)
+        return [{"id": index, "name": "City"} for index in range(5000)]
+
+    monkeypatch.setattr(adapter, "_request", request)
+    with pytest.raises(AdapterError) as exc:
+        adapter._dictionary(ctx, config, "geo/cities")
+    assert exc.value.code == "TEST_HOTEL_REQUIRED"
+    assert len(calls) == 1
+    assert cache.get(adapter._dictionary_cache_key(credential, config, "geo/cities")) is None
+
+
+def test_production_city_dictionary_keeps_complete_pagination(tenant, hb_supplier, gateway, monkeypatch):
+    adapter = get_adapter("hotelbook")
+    ctx = context(tenant, hb_supplier)
+    credential, config = adapter._config(ctx)
+    credential.environment = "production"
+    monkeypatch.setattr(adapter, "_config", lambda ctx: (credential, config))
+    pages = [[{"id": index, "name": "City"} for index in range(5000)], [{"id": 5001, "name": "Last"}]]
+    monkeypatch.setattr(adapter, "_request", lambda *args: pages.pop(0))
+    assert len(adapter._dictionary(ctx, config, "geo/cities")) == 5001
+    assert not pages

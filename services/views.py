@@ -91,6 +91,8 @@ class HotelLocationSuggestionsView(APIView):
                             "kind": "Отель",
                             "subtitle": f"Hotelbook · тестовый отель {hotel_id}",
                             "source": "hotelbook",
+                            "hotel_id": hotel_id,
+                            "supplier_id": str(supplier.id),
                         }
                     )
         return Response({"results": results[:10], "provider_specific": scoped, "provider_errors": provider_errors})
