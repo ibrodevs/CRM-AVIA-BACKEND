@@ -155,7 +155,7 @@ def test_travel_policy_chain_overrides_optional_setting(
     path, value, _ = prepared
     setting(tenant, {"required": False, "approvers": ["admin"]})
     draft = copy.deepcopy(value["draft"])
-    from crm.models import Company
+    from crm.models import Company, Employee
     from travel_policy.models import TravelPolicy
 
     company = Company.objects.create(tenant=tenant, legal_name="Компания")
@@ -163,6 +163,7 @@ def test_travel_policy_chain_overrides_optional_setting(
         tenant=tenant, company=company, name="Политика", approver_chain=["manager"]
     )
     ws = ProposalWorkspace.objects.get(proposal_id=path.split("/")[-1])
+    Employee.objects.create(tenant=tenant, company=company, person_id=draft["travellers"][0]["person_id"])
     ws.proposal.order.client_company = company
     ws.proposal.order.client_person = None
     ws.proposal.order.save(update_fields=["client_company", "client_person"])

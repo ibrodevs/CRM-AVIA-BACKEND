@@ -70,7 +70,15 @@ def prepared(admin_client, order):  # noqa: F811
     path = f"/api/v1/proposals/{proposal['id']}"
     initial = admin_client.get(path + "/workspace/").json()
     saved = admin_client.put(
-        path + "/workspace/", {"version": initial["version"], "draft": {**payload(), "travellers": [{"person_id": order["client_person"], "source": {"type": "person"}}]}}, format="json"
+        path + "/workspace/",
+        {
+            "version": initial["version"],
+            "draft": {
+                **payload(),
+                "travellers": [{"person_id": order["client_person"], "source": {"type": "person"}}],
+            },
+        },
+        format="json",
     )
     assert saved.status_code == 200, saved.json()
     published = admin_client.post(path + "/publish/", {"version": saved.json()["version"]}, format="json")
@@ -448,7 +456,7 @@ def test_restoring_draft_requires_current_version(admin_client, prepared):
 
 
 def test_company_policy_is_private_and_bound_to_recipient(admin_client, prepared, tenant):
-    from crm.models import Company
+    from crm.models import Company, Employee
     from travel_policy.models import TravelPolicy
 
     path, value, public_path = prepared
@@ -459,10 +467,13 @@ def test_company_policy_is_private_and_bound_to_recipient(admin_client, prepared
     draft = copy.deepcopy(value["draft"])
     draft["recipient_ref"] = {"type": "company", "id": str(company.pk)}
     draft["policy_id"] = str(policy.pk)
-    # An order company takes priority over an unrelated recipient.
+    # The recipient and corporate order share a company and its actual employees.
     from offers.models import Proposal
 
     proposal = Proposal.objects.get(pk=path.split("/")[-1])
+    Employee.objects.create(
+        tenant=tenant, company=company, person_id=value["draft"]["travellers"][0]["person_id"]
+    )
     proposal.order.client_company = company
     proposal.order.client_person = None
     proposal.order.save(update_fields=["client_company", "client_person"])
@@ -487,7 +498,7 @@ def test_company_policy_is_private_and_bound_to_recipient(admin_client, prepared
 def test_proposal_rejects_policy_outside_trip_period(admin_client, tenant, prepared):
     from datetime import date
 
-    from crm.models import Company
+    from crm.models import Company, Employee
     from offers.models import Proposal
     from travel_policy.models import TravelPolicy
 
@@ -501,6 +512,9 @@ def test_proposal_rejects_policy_outside_trip_period(admin_client, tenant, prepa
         effective_to=date(2026, 12, 31),
     )
     proposal = Proposal.objects.get(pk=path.split("/")[-1])
+    Employee.objects.create(
+        tenant=tenant, company=company, person_id=value["draft"]["travellers"][0]["person_id"]
+    )
     proposal.order.client_company = company
     proposal.order.client_person = None
     proposal.order.save(update_fields=["client_company", "client_person"])

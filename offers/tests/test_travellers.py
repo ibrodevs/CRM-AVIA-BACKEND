@@ -149,3 +149,173 @@ def test_prepared_services_use_only_selected_people_and_never_duplicate_links(ad
     )
     assert repeated.status_code == 200, repeated.json()
     assert ServicePassenger.objects.count() == 2
+
+
+def test_deferred_people_create_resumable_draft_but_cannot_publish(admin_client, tenant):
+    company = Company.objects.create(tenant=tenant, legal_name="Новая компания без сотрудников")
+    reference = {"type": "company", "id": str(company.pk)}
+    response = admin_client.post(
+        "/api/v1/proposals/",
+        {
+            "currency": "RUB",
+            "purpose": "Новая поездка",
+            "recipient": company.legal_name,
+            "brief": {"travellers": [], "travellers_deferred": True, "recipient_ref": reference},
+        },
+        format="json",
+    )
+    assert response.status_code == 201, response.json()
+    path = f"/api/v1/proposals/{response.json()['id']}"
+    draft = admin_client.get(path + "/workspace/").json()
+    assert draft["draft"]["recipient_ref"] == reference
+    assert draft["draft"]["travellers_deferred"] is True
+    saved = admin_client.put(
+        path + "/workspace/", {"version": draft["version"], "draft": draft["draft"]}, format="json"
+    )
+    assert saved.status_code == 200, saved.json()
+    publication = admin_client.post(path + "/publish/", {"version": saved.json()["version"]}, format="json")
+    assert publication.status_code == 400
+    assert not ProposalPublication.objects.filter(workspace__proposal_id=response.json()["id"]).exists()
+    person = Person.objects.create(tenant=tenant, surname="Новый", given_name="Сотрудник")
+    Employee.objects.create(tenant=tenant, company=company, person=person)
+    from offers.tests.test_workspace import payload
+
+    complete = {
+        **payload(),
+        "recipient_ref": reference,
+        "travellers_deferred": True,
+        "travellers": [
+            {"person_id": str(person.pk), "source": {"type": "organization", "id": str(company.pk)}}
+        ],
+    }
+    saved = admin_client.put(
+        path + "/workspace/", {"version": saved.json()["version"], "draft": complete}, format="json"
+    )
+    assert saved.status_code == 200, saved.json()
+    assert saved.json()["draft"]["travellers_deferred"] is False
+    assert (
+        admin_client.post(path + "/publish/", {"version": saved.json()["version"]}, format="json").status_code
+        == 200
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, "true", 1])
+def test_deferral_requires_explicit_boolean(admin_client, deferred):
+    response = admin_client.post(
+        "/api/v1/proposals/", {"brief": {"travellers": [], "travellers_deferred": deferred}}, format="json"
+    )
+    assert response.status_code == 400
+
+
+def test_company_scope_cannot_be_bypassed_by_person_or_foreign_company_source(admin_client, tenant):
+    company = Company.objects.create(tenant=tenant, legal_name="Получатель")
+    other = Company.objects.create(tenant=tenant, legal_name="Другая компания")
+    outsider = Person.objects.create(tenant=tenant, surname="Посторонний", given_name="Иван")
+    Employee.objects.create(tenant=tenant, company=other, person=outsider)
+    for source in [
+        {"type": "person"},
+        {"type": "organization", "id": str(other.pk)},
+        {"type": "organization", "id": str(company.pk)},
+    ]:
+        before = Proposal.objects.count()
+        response = admin_client.post(
+            "/api/v1/proposals/",
+            {
+                "brief": {
+                    "recipient_ref": {"type": "company", "id": str(company.pk)},
+                    "travellers": [{"person_id": str(outsider.pk), "source": source}],
+                }
+            },
+            format="json",
+        )
+        assert response.status_code == 400, response.json()
+        assert Proposal.objects.count() == before
+
+
+def test_saved_company_scope_preserves_previous_roster_when_new_recipient_conflicts(
+    admin_client, tenant, admin_user
+):
+    proposal = make_proposal(tenant, admin_user)
+    company = Company.objects.create(tenant=tenant, legal_name="Первая")
+    other = Company.objects.create(tenant=tenant, legal_name="Вторая")
+    roster = []
+    for index in range(2):
+        department = Department.objects.create(tenant=tenant, company=company, name=f"Отдел {index}")
+        person = Person.objects.create(tenant=tenant, surname=f"Сотрудник {index}", given_name="Иван")
+        Employee.objects.create(tenant=tenant, company=company, person=person, department=department)
+        roster.append({"person_id": str(person.pk), "source": {"type": "person"}})
+    path = f"/api/v1/proposals/{proposal.pk}/workspace/"
+    initial = admin_client.get(path).json()
+    draft = {
+        **initial["draft"],
+        "recipient_ref": {"type": "company", "id": str(company.pk)},
+        "travellers": roster,
+    }
+    saved = admin_client.put(path, {"version": initial["version"], "draft": draft}, format="json")
+    assert saved.status_code == 200, saved.json()
+    assert all(row["source"]["id"] == str(company.pk) for row in saved.json()["draft"]["travellers"])
+    bypass = copy.deepcopy(saved.json()["draft"])
+    bypass.pop("recipient_ref")
+    outsider = Person.objects.create(tenant=tenant, surname="Посторонний", given_name="Иван")
+    bypass["travellers"] = [{"person_id": str(outsider.pk), "source": {"type": "person"}}]
+    assert (
+        admin_client.put(
+            path, {"version": saved.json()["version"], "draft": bypass}, format="json"
+        ).status_code
+        == 400
+    )
+    changed = {**saved.json()["draft"], "recipient_ref": {"type": "company", "id": str(other.pk)}}
+    rejected = admin_client.put(path, {"version": saved.json()["version"], "draft": changed}, format="json")
+    assert rejected.status_code == 400
+    assert admin_client.get(path).json()["draft"] == saved.json()["draft"]
+    # Explicitly clearing people permits saving the new company without losing the old revision.
+    changed.update(travellers=[], travellers_deferred=True)
+    assert (
+        admin_client.put(
+            path, {"version": saved.json()["version"], "draft": changed}, format="json"
+        ).status_code
+        == 200
+    )
+
+
+def test_corporate_order_always_limits_people_to_its_company(admin_client, tenant, admin_user):
+    from orders.models import Order
+
+    company = Company.objects.create(tenant=tenant, legal_name="Компания заказа")
+    order = Order.objects.create(
+        tenant=tenant, number="ORD-SCOPE", client_company=company, created_by=admin_user
+    )
+    outsider = Person.objects.create(tenant=tenant, surname="Не сотрудник", given_name="Иван")
+    response = admin_client.post(
+        "/api/v1/proposals/",
+        {
+            "order": str(order.pk),
+            "brief": {"travellers": [{"person_id": str(outsider.pk), "source": {"type": "person"}}]},
+        },
+        format="json",
+    )
+    assert response.status_code == 400, response.json()
+
+
+def test_corporate_order_and_recipient_cannot_reference_different_companies(admin_client, tenant, admin_user):
+    from orders.models import Order
+
+    company = Company.objects.create(tenant=tenant, legal_name="Компания заказа")
+    other = Company.objects.create(tenant=tenant, legal_name="Другой получатель")
+    order = Order.objects.create(
+        tenant=tenant, number="ORD-COMPANY-MISMATCH", client_company=company, created_by=admin_user
+    )
+    response = admin_client.post(
+        "/api/v1/proposals/",
+        {
+            "order": str(order.pk),
+            "brief": {
+                "recipient_ref": {"type": "company", "id": str(other.pk)},
+                "travellers": [],
+                "travellers_deferred": True,
+            },
+        },
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "не совпадает" in str(response.json())

@@ -133,6 +133,8 @@ def seed(proposal):
         "recipient": proposal.recipient,
         "route": text(proposal.brief.get("route", ""), 500),
         "travellers": proposal.brief.get("travellers", []),
+        "travellers_deferred": proposal.brief.get("travellers_deferred") is True,
+        "recipient_ref": proposal.brief.get("recipient_ref"),
         "contact_ref": proposal.brief.get("contact_ref"),
         "payer_ref": proposal.brief.get("payer_ref"),
         "travel_start": "",
@@ -197,13 +199,28 @@ def normalize(raw, proposal, *, previous=None, allow_incomplete=False, user=None
         "groups": [],
         "packages": [],
     }
-    from offers.travellers import normalize_role, normalize_travellers
+    from offers.travellers import normalize_role, normalize_travellers, traveller_company_id
 
+    reference = raw.get("recipient_ref", (previous or {}).get("recipient_ref"))
+    if reference:
+        if not isinstance(reference, dict) or reference.get("type") not in {"person", "company"}:
+            fail("Некорректная привязка получателя")
+        model = Person if reference["type"] == "person" else Company
+        try:
+            exists = model.objects.filter(
+                pk=reference.get("id"), tenant_id=proposal.tenant_id, archived_at__isnull=True
+            ).exists()
+        except (ValidationError, ValueError, TypeError):
+            exists = False
+        if not exists:
+            fail("Получатель недоступен в вашей организации")
+        payload["recipient_ref"] = {"type": reference["type"], "id": str(reference["id"])}
     payload["travellers"] = normalize_travellers(
         raw.get("travellers", (previous or {}).get("travellers", [])),
         proposal,
         user=user,
         required=not allow_incomplete,
+        company_id=traveller_company_id(proposal, reference),
     )
     payload["traveller_count"] = len(payload["travellers"])
     for role in ("contact", "payer"):
@@ -211,18 +228,7 @@ def normalize(raw, proposal, *, previous=None, allow_incomplete=False, user=None
         payload[key] = normalize_role(
             raw.get(key, (previous or {}).get(key)), proposal, contact=role == "contact"
         )
-    reference = raw.get("recipient_ref")
-    if reference:
-        if not isinstance(reference, dict) or reference.get("type") not in {"person", "company"}:
-            fail("Некорректная привязка получателя")
-        model = Person if reference["type"] == "person" else Company
-        try:
-            exists = model.objects.filter(pk=reference.get("id"), tenant_id=proposal.tenant_id).exists()
-        except (ValidationError, ValueError, TypeError):
-            exists = False
-        if not exists:
-            fail("Получатель недоступен в вашей организации")
-        payload["recipient_ref"] = {"type": reference["type"], "id": str(reference["id"])}
+    payload["travellers_deferred"] = not payload["travellers"] and raw.get("travellers_deferred") is True
     policy_id = raw.get("policy_id")
     if policy_id:
         company_id = next(

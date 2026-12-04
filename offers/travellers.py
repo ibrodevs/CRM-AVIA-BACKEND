@@ -6,12 +6,35 @@ from crm.models import Company, Employee, Person
 from orders.models import OrderParticipant
 
 
-def normalize_travellers(raw, proposal, *, user=None, required=False):
+def traveller_company_id(proposal, reference=None):
+    """Company scope comes from the recipient/order, never from a supplied roster."""
+    from offers.workspace import fail
+
+    order_company = proposal.order.client_company_id if proposal.order_id else None
+    recipient_company = None
+    if isinstance(reference, dict) and reference.get("type") == "company":
+        try:
+            company = Company.objects.filter(
+                pk=reference.get("id"), tenant_id=proposal.tenant_id, archived_at__isnull=True
+            ).first()
+        except (ValidationError, ValueError, TypeError):
+            company = None
+        if not company:
+            fail("Получатель недоступен в вашей организации")
+        recipient_company = company.pk
+    if order_company and recipient_company and order_company != recipient_company:
+        fail("Компания получателя не совпадает с компанией связанного заказа")
+    company_id = order_company or recipient_company
+    return str(company_id) if company_id else None
+
+
+def normalize_travellers(raw, proposal, *, user=None, required=False, company_id=None):
     from offers.workspace import fail
     from orders.selectors import get_order_or_404
 
     if not isinstance(raw, list) or len(raw) > 500:
         fail("Список командируемых должен содержать не более 500 человек")
+    company_id = company_id or traveller_company_id(proposal)
     result, seen, contexts = [], set(), set()
     for row in raw:
         if not isinstance(row, dict):
@@ -80,6 +103,36 @@ def normalize_travellers(raw, proposal, *, user=None, required=False):
                 origin.update(id=str(member.order_id), label=member.order.number)
         except (ValidationError, ValueError, TypeError):
             fail("Некорректный источник командируемого")
+        if company_id:
+            employee = (
+                Employee.objects.select_related("company", "department", "department__travel_policy")
+                .filter(
+                    tenant_id=proposal.tenant_id,
+                    company_id=company_id,
+                    person=person,
+                    company__archived_at__isnull=True,
+                    archived_at__isnull=True,
+                )
+                .exclude(status="removed")
+                .first()
+            )
+            if not employee:
+                fail(
+                    "Для КП компании можно выбрать только её сотрудников. Добавьте сотрудника в компанию или отложите выбор командируемых"
+                )
+            # A valid person/order source cannot bypass the recipient's company policy.
+            kind = "organization"
+            origin = {
+                "type": kind,
+                "id": company_id,
+                "label": employee.company.short_name or employee.company.legal_name,
+                "department_id": str(employee.department_id) if employee.department_id else None,
+                "department": employee.department.name if employee.department_id else "",
+            }
+            if employee.department_id:
+                policy = employee.department.travel_policy
+                if policy and policy.is_active and policy.archived_at is None:
+                    origin.update(policy_id=str(policy.pk), policy_version=policy.policy_version)
         contexts.add((kind, str(origin.get("id", ""))))
         if len(contexts) > 1:
             fail(

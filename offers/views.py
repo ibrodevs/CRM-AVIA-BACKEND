@@ -189,14 +189,21 @@ class ProposalListCreateView(GenericAPIView):
                 created_by=request.user,
             )
             if "travellers" in proposal.brief:
-                from offers.travellers import normalize_role, normalize_travellers
+                from offers.travellers import normalize_role, normalize_travellers, traveller_company_id
 
                 proposal.brief = {
                     **proposal.brief,
                     "travellers": normalize_travellers(
-                        proposal.brief["travellers"], proposal, user=request.user, required=True
+                        proposal.brief["travellers"],
+                        proposal,
+                        user=request.user,
+                        required=proposal.brief.get("travellers_deferred") is not True,
+                        company_id=traveller_company_id(proposal, proposal.brief.get("recipient_ref")),
                     ),
                 }
+                proposal.brief["travellers_deferred"] = (
+                    not proposal.brief["travellers"] and proposal.brief.get("travellers_deferred") is True
+                )
                 for role in ("contact", "payer"):
                     key = role + "_ref"
                     proposal.brief[key] = normalize_role(

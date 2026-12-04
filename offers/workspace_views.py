@@ -264,13 +264,17 @@ class WorkspaceServicesView(APIView):
             validate_selection(
                 payload, selection.get("option_ids", []), selection.get("package_id"), checked=True
             )
-            from offers.travellers import normalize_travellers
+            from offers.travellers import normalize_travellers, traveller_company_id
             from orders.models import OrderParticipant
             from services.models import ServicePassenger
 
             # Recheck live membership/access before linking approved people to the target order.
             roster = normalize_travellers(
-                payload.get("travellers", []), proposal, user=request.user, required=True
+                payload.get("travellers", []),
+                proposal,
+                user=request.user,
+                required=True,
+                company_id=traveller_company_id(proposal, payload.get("recipient_ref")),
             )
             participant_by_person = {}
             for person in roster:
