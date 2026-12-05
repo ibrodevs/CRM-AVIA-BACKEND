@@ -20,6 +20,8 @@ Gunicorn defaults to three processes with two threads each on the 2 vCPU /
 `GUNICORN_THREADS=1` restores synchronous workers. Processes recycle after
 1000 requests plus up to 100 requests of jitter; these values are configurable
 through `GUNICORN_MAX_REQUESTS` and `GUNICORN_MAX_REQUESTS_JITTER`.
+Application containers have a 120-second shutdown grace period; Gunicorn uses
+`GUNICORN_GRACEFUL_TIMEOUT=120` so normal worker recycling can finish requests.
 
 The Nginx template includes `deploy/nginx/performance.inc` for JSON compression
 and an upstream keepalive pool. Preserve the existing TLS configuration when
