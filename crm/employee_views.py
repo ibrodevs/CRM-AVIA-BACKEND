@@ -29,7 +29,7 @@ def employees_for(user):
     return Employee.objects.filter(
         tenant_id=user.tenant_id, archived_at__isnull=True,
         company__archived_at__isnull=True, person__archived_at__isnull=True,
-    ).select_related("person", "company", "department")
+    ).select_related("person", "company", "department").prefetch_related("person__documents", "person__loyalty_cards")
 
 
 def employee_for(user, employee_id):
@@ -66,7 +66,21 @@ class EmployeeListView(GenericAPIView):
             raise serializers.ValidationError({"ordering": "Недопустимое поле сортировки"})
         sort = ("-" if ordering.startswith("-") else "") + fields[ordering.lstrip("-")]
         page = self.paginate_queryset(qs.order_by(sort, "person__given_name", "id"))
-        return self.get_paginated_response(self.get_serializer(page, many=True).data)
+        from crm.models import Department
+        from travel_policy.models import TravelPolicy
+        contexts = {employee.company_id: ([], {}) for employee in page}
+        if contexts:
+            for policy in TravelPolicy.objects.filter(
+                tenant_id=request.user.tenant_id, company_id__in=contexts, archived_at__isnull=True, is_active=True
+            ).order_by("-updated_at", "-id"):
+                contexts[policy.company_id][0].append(policy)
+            for department in Department.objects.filter(
+                tenant_id=request.user.tenant_id, company_id__in=contexts, archived_at__isnull=True
+            ):
+                contexts[department.company_id][1][department.pk] = department
+        return self.get_paginated_response(self.get_serializer(
+            page, many=True, context={**self.get_serializer_context(), "passenger_company_contexts": contexts}
+        ).data)
 
 
 class EmployeeDetailView(GenericAPIView):

@@ -146,6 +146,8 @@ class ClientProfileSerializer(serializers.ModelSerializer):
 
     def get_metrics(self, obj) -> dict:
         from crm.entity_metrics import customer_metrics
+        if "customer_metrics" in self.context:
+            return self.context["customer_metrics"][obj.person_id]
         return customer_metrics(obj.tenant_id, client_person=obj.person_id)
 
     person_detail = PersonSerializer(source="person", read_only=True)
@@ -170,6 +172,9 @@ class CompanySerializer(serializers.ModelSerializer):
     contacts = serializers.SerializerMethodField()
 
     def get_contacts(self, obj):
+        if hasattr(obj, "_list_contacts"):
+            return [{"person_id": str(c.person_id), "name": c.person.full_name, "role": c.role, "is_primary": c.is_primary}
+                    for c in obj._list_contacts]
         return [{"person_id":str(c.person_id),"name":c.person.full_name,"role":c.role,"is_primary":c.is_primary}
                 for c in obj.contacts.filter(archived_at__isnull=True,person__archived_at__isnull=True).select_related("person")]
 
@@ -178,6 +183,8 @@ class CompanySerializer(serializers.ModelSerializer):
     def get_metrics(self, obj) -> dict:
         from crm.entity_metrics import customer_metrics
         from crm.models import Contract, Employee
+        if "company_metrics" in self.context:
+            return self.context["company_metrics"][obj.pk]
         return {**customer_metrics(obj.tenant_id, client_company=obj.id), "employees": Employee.objects.filter(company=obj, tenant_id=obj.tenant_id, archived_at__isnull=True, status="active").count(), "contracts": list(Contract.objects.filter(company=obj, tenant_id=obj.tenant_id, archived_at__isnull=True).values_list("number", flat=True))}
 
     bank_account_masked = serializers.SerializerMethodField()
@@ -259,6 +266,8 @@ class EmployeeSerializer(serializers.ModelSerializer):
     def get_policy_context(self, obj):
         from crm.passenger_policy import employee_policy_context
         from travel_policy.models import TravelPolicy
+        if "passenger_company_contexts" in self.context:
+            return employee_policy_context(obj, *self.context["passenger_company_contexts"][obj.company_id])
         cache = getattr(self, '_passenger_company_contexts', None)
         if cache is None:
             self._passenger_company_contexts = cache = {}

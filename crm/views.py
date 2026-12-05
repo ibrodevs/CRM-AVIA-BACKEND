@@ -3,7 +3,7 @@ import hashlib
 import io
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Prefetch, Q
 from django.utils import timezone
 from rest_framework import status as http
 from rest_framework.generics import GenericAPIView
@@ -17,6 +17,7 @@ from common.pagination import DefaultPagination
 from crm.models import (
     ClientProfile,
     Company,
+    CompanyContact,
     Contract,
     Department,
     Employee,
@@ -289,7 +290,9 @@ class ClientListCreateView(GenericAPIView):
         if manager := params.get("manager"):
             qs = qs.filter(assigned_manager_id=manager)
         page = self.paginate_queryset(qs.order_by("person__surname"))
-        return self.get_paginated_response(ClientProfileSerializer(page, many=True).data)
+        from crm.entity_metrics import customer_metrics_batch
+        metrics = customer_metrics_batch(request.user.tenant_id, "client_person", [row.person_id for row in page])
+        return self.get_paginated_response(ClientProfileSerializer(page, many=True, context={"customer_metrics": metrics}).data)
 
     def post(self, request):
         if not has_permission(request.user, "crm.change"):
@@ -327,7 +330,11 @@ class CompanyListCreateView(GenericAPIView):
     serializer_class = CompanySerializer
 
     def get(self, request):
-        qs = _tenant_qs(Company, request).order_by("legal_name")
+        qs = _tenant_qs(Company, request).prefetch_related(Prefetch(
+            "contacts", queryset=CompanyContact.objects.filter(
+                archived_at__isnull=True, person__archived_at__isnull=True
+            ).select_related("person"), to_attr="_list_contacts",
+        )).order_by("legal_name")
         params = request.query_params
         if q := params.get("q", "").strip():
             qs = qs.filter(Q(legal_name__icontains=q) | Q(short_name__icontains=q) | Q(tax_id__icontains=q))
@@ -336,7 +343,19 @@ class CompanyListCreateView(GenericAPIView):
         if manager := params.get("manager"):
             qs = qs.filter(assigned_manager_id=manager)
         page = self.paginate_queryset(qs.order_by("short_name", "legal_name", "id"))
-        return self.get_paginated_response(CompanySerializer(page, many=True).data)
+        from crm.entity_metrics import customer_metrics_batch
+        metrics = customer_metrics_batch(request.user.tenant_id, "client_company", [row.pk for row in page])
+        for value in metrics.values():
+            value.update(employees=0, contracts=[])
+        for row in Employee.objects.filter(
+            tenant_id=request.user.tenant_id, company_id__in=metrics, archived_at__isnull=True, status="active"
+        ).values("company_id").annotate(total=Count("id")):
+            metrics[row["company_id"]]["employees"] = row["total"]
+        for company_id, number in Contract.objects.filter(
+            tenant_id=request.user.tenant_id, company_id__in=metrics, archived_at__isnull=True
+        ).values_list("company_id", "number"):
+            metrics[company_id]["contracts"].append(number)
+        return self.get_paginated_response(CompanySerializer(page, many=True, context={"company_metrics": metrics}).data)
 
     def post(self, request):
         if not has_permission(request.user, "crm.change"):

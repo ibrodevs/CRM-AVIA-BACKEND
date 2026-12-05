@@ -22,6 +22,8 @@ class SupplierSerializer(serializers.ModelSerializer):
 
     def get_metrics(self, obj) -> dict:
         from crm.entity_metrics import supplier_metrics
+        if "supplier_metrics" in self.context:
+            return self.context["supplier_metrics"][obj.pk]
         return supplier_metrics(obj)
 
     class Meta:
@@ -131,7 +133,9 @@ class SupplierListCreateView(GenericAPIView):
         if kind := params.get("service_kind"):
             qs = qs.filter(service_kinds__contains=[kind])
         page = self.paginate_queryset(qs)
-        return self.get_paginated_response(SupplierSerializer(page, many=True).data)
+        from crm.entity_metrics import supplier_metrics_batch
+        metrics = supplier_metrics_batch(request.user.tenant_id, [row.pk for row in page])
+        return self.get_paginated_response(SupplierSerializer(page, many=True, context={"supplier_metrics": metrics}).data)
 
     def post(self, request):
         self.permission_classes = [require("suppliers.change")]

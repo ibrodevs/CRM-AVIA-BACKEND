@@ -789,12 +789,26 @@ def refresh_option(workspace, option_id):
         return serialize(current, public=True)
 
 
-def workspace_summary(proposal):
+def current_publications(workspaces):
+    """Prefetch the current revision only; avoid loading publication history."""
+    from django.db.models import F
+
+    from offers.models import ProposalPublication
+
+    workspaces = list(workspaces)
+    result = {workspace.pk: None for workspace in workspaces}
+    if result:
+        for publication in ProposalPublication.objects.filter(workspace_id__in=result, revision=F("workspace__revision")):
+            result[publication.workspace_id] = publication
+    return result
+
+
+def workspace_summary(proposal, publications=None):
     try:
         workspace = proposal.workspace
     except ProposalWorkspace.DoesNotExist:
         return None
-    latest = workspace.publications.filter(revision=workspace.revision).first()
+    latest = publications[workspace.pk] if publications is not None else workspace.publications.filter(revision=workspace.revision).first()
     payload = effective(workspace, latest) if latest else workspace.draft
     options = all_options(payload)
     return {

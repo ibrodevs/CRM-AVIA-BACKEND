@@ -1,9 +1,15 @@
+upstream travelhub_backend {
+    server 127.0.0.1:8000;
+    keepalive 16;
+}
+
 server {
     listen 80;
     listen [::]:80;
     server_name api.example.com;
 
     client_max_body_size 50m;
+    include /opt/travelhub-backend/deploy/nginx/performance.inc;
 
     location /static/ {
         alias /opt/travelhub-backend/.runtime/static/;
@@ -18,8 +24,9 @@ server {
     }
 
     location / {
-        proxy_pass http://127.0.0.1:8000;
+        proxy_pass http://travelhub_backend;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
 
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

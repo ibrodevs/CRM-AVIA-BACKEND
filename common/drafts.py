@@ -52,21 +52,59 @@ def source_is_pending(row):
     return row.meta.get("status") == "unsent"
 
 
+def pending_sources(rows):
+    """Check authoritative source state in batches, always within its tenant."""
+    from documents.models import Document
+    from offers.models import ProposalWorkspace, ServiceCard
+    from offers.workspace import current_publications
+
+    rows = list(rows)
+    result = {row.pk: row.meta.get("status") == "unsent" for row in rows}
+    groups = {}
+    for row in rows:
+        if row.source in {"proposal", "receipt", "card"}:
+            groups.setdefault((row.tenant_id, row.source), []).append(row)
+    for (tenant_id, source), group in groups.items():
+        identifiers = {row.key.split("/", 1)[-1] for row in group}
+        if source == "proposal":
+            workspaces = list(ProposalWorkspace.objects.filter(
+                proposal_id__in=identifiers, proposal__tenant_id=tenant_id, proposal__archived_at__isnull=True
+            ))
+            publications = current_publications(workspaces)
+            active = {str(ws.proposal_id) for ws in workspaces
+                      if publications[ws.pk] is None or ws.draft != publications[ws.pk].payload}
+        elif source == "receipt":
+            active = {str(pk) for pk in Document.objects.filter(
+                pk__in=identifiers, tenant_id=tenant_id, archived_at__isnull=True,
+                metadata__receipt_import__stage="draft",
+            ).values_list("pk", flat=True)}
+        else:
+            active = {str(pk) for pk in ServiceCard.objects.filter(
+                pk__in=identifiers, tenant_id=tenant_id, archived_at__isnull=True, status="created",
+            ).values_list("pk", flat=True)}
+        for row in group:
+            result[row.pk] = row.key.split("/", 1)[-1] in active
+    return result
+
+
 def refresh_sources(user):
     from documents.models import Document
     from offers.models import ProposalWorkspace, ServiceCard
 
     sources = []
     if has_permission(user, "offers.view"):
-        for ws in (
+        workspaces = list(
             ProposalWorkspace.objects.filter(
                 proposal__tenant_id=user.tenant_id, proposal__archived_at__isnull=True
             )
             .filter(Q(proposal__created_by=user) | Q(proposal__order__operator=user))
-            .select_related("proposal__order", "proposal__created_by")
-        ):
+            .select_related("proposal__order__operator", "proposal__order__client_person", "proposal__order__client_company", "proposal__created_by")
+        )
+        from offers.workspace import current_publications
+        publications = current_publications(workspaces)
+        for ws in workspaces:
             p = ws.proposal
-            pub = ws.publications.filter(revision=ws.revision).first()
+            pub = publications[ws.pk]
             pending = not pub or ws.draft != pub.payload
             sources.append(
                 (
@@ -98,7 +136,7 @@ def refresh_sources(user):
                 tenant_id=user.tenant_id, archived_at__isnull=True, metadata__receipt_import__stage="draft"
             )
             .filter(Q(created_by=user) | Q(order__operator=user))
-            .select_related("order")
+            .select_related("created_by", "order__operator", "order__client_person", "order__client_company")
         ):
             sources.append(
                 (
@@ -120,7 +158,7 @@ def refresh_sources(user):
         for c in (
             ServiceCard.objects.filter(tenant_id=user.tenant_id, archived_at__isnull=True)
             .filter(Q(created_by=user) | Q(order__operator=user))
-            .select_related("order")
+            .select_related("created_by", "order__operator", "order__client_person", "order__client_company")
         ):
             sources.append(
                 (
@@ -140,20 +178,22 @@ def refresh_sources(user):
                     c.updated_at,
                 )
             )
+    existing = {(row.owner_id, row.key): row for row in WorkspaceDraft.objects.filter(
+        tenant_id=user.tenant_id, key__in=[entry[0] for entry in sources],
+        owner_id__in={entry[1].created_by_id or user.pk for entry in sources},
+    )} if sources else {}
     for key, obj, source, meta, edited in sources:
         order = obj.order if obj.order_id else None
         owner = obj.created_by or user
-        row, _ = WorkspaceDraft.objects.get_or_create(
-            tenant_id=user.tenant_id,
-            owner=owner,
-            key=key,
-            defaults={
-                "responsible": order.operator if order and order.operator_id else owner,
-                "source": source,
-                "created_by": owner,
-                "created_at_source": obj.created_at,
-            },
-        )
+        row = existing.get((owner.pk, key))
+        if row is None:
+            row, _ = WorkspaceDraft.objects.get_or_create(
+                tenant_id=user.tenant_id, owner=owner, key=key,
+                defaults={
+                    "responsible": order.operator if order and order.operator_id else owner,
+                    "source": source, "created_by": owner, "created_at_source": obj.created_at,
+                },
+            )
         if order and not meta.get("client"):
             meta["client"] = (
                 order.client_person.full_name
@@ -220,13 +260,14 @@ class DraftListView(APIView):
     def get(self, request):
         refresh_sources(request.user)
         check_draft_reminders(user=request.user)
-        rows = visible(request.user).select_related("responsible").order_by("-last_edited_at")
+        rows = list(visible(request.user).select_related("responsible").order_by("-last_edited_at"))
+        pending = pending_sources([row for row in rows if row.meta.get("status") == "unsent"])
         return Response(
             {
                 "results": [
                     present(row)
                     for row in rows
-                    if row.meta.get("status") == "unsent" and source_is_pending(row)
+                    if row.meta.get("status") == "unsent" and pending[row.pk]
                 ]
             }
         )

@@ -3,7 +3,8 @@ import hmac
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Count, Exists, F, OuterRef, Q, Window
+from django.db.models.functions import RowNumber
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework import status as http
@@ -55,6 +56,8 @@ class ThreadSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at"]
 
     def get_unread_count(self, obj) -> int:
+        if "thread_summaries" in self.context:
+            return self.context["thread_summaries"][obj.pk]["unread_count"]
         request = self.context.get("request")
         if request is None:
             return 0
@@ -67,7 +70,10 @@ class ThreadSerializer(serializers.ModelSerializer):
         return qs.exclude(author_user=request.user).count()
 
     def get_last_message(self, obj) -> dict[str, str] | None:
-        message = obj.messages.filter(deleted_at__isnull=True).order_by("-created_at").first()
+        if "thread_summaries" in self.context:
+            message = self.context["thread_summaries"][obj.pk]["last_message"]
+        else:
+            message = obj.messages.filter(deleted_at__isnull=True).order_by("-created_at").first()
         if message is None:
             return None
         return {
@@ -78,6 +84,8 @@ class ThreadSerializer(serializers.ModelSerializer):
         }
 
     def get_pinned(self, obj) -> bool:
+        if "thread_summaries" in self.context:
+            return self.context["thread_summaries"][obj.pk]["pinned"]
         request = self.context.get("request")
         if request is None:
             return False
@@ -86,8 +94,34 @@ class ThreadSerializer(serializers.ModelSerializer):
         ).exists()
 
     def get_is_archived(self, obj) -> bool:
+        if "thread_summaries" in self.context:
+            return self.context["thread_summaries"][obj.pk]["is_archived"]
         request = self.context.get("request")
         return bool(request and obj.participants.filter(user=request.user, left_at__isnull=True, is_archived=True).exists())
+
+
+def thread_summaries(threads, user):
+    """Load only a page of memberships, latest messages and unread counts."""
+    result = {row.pk: {"unread_count": 0, "last_message": None, "pinned": False, "is_archived": False} for row in threads}
+    if not result:
+        return result
+    unread = Q(pk__in=[])
+    for participant in ThreadParticipant.objects.filter(thread_id__in=result, user=user, left_at__isnull=True):
+        row = result[participant.thread_id]
+        row.update(pinned=participant.is_pinned, is_archived=participant.is_archived)
+        condition = Q(thread_id=participant.thread_id)
+        if participant.last_read_message_id:
+            condition &= Q(id__gt=participant.last_read_message_id)
+        unread |= condition
+    messages = Message.objects.filter(thread_id__in=result, deleted_at__isnull=True)
+    for row in messages.filter(unread).exclude(author_user=user).values("thread_id").annotate(total=Count("id")):
+        result[row["thread_id"]]["unread_count"] = row["total"]
+    latest = messages.annotate(_position=Window(
+        expression=RowNumber(), partition_by=[F("thread_id")], order_by=F("created_at").desc(),
+    )).filter(_position=1)
+    for message in latest:
+        result[message.thread_id]["last_message"] = message
+    return result
 
 
 class MessageSerializer(serializers.ModelSerializer):
@@ -142,7 +176,7 @@ class ThreadListCreateView(GenericAPIView):
     serializer_class = ThreadSerializer
 
     def get(self, request):
-        qs = _threads_qs(request)
+        qs = _threads_qs(request).select_related("order")
         params = request.query_params
         archived = params.get("archived", "all")
         if archived in ("true", "false"):
@@ -156,7 +190,7 @@ class ThreadListCreateView(GenericAPIView):
             qs = qs.filter(Q(title__icontains=q))
         page = self.paginate_queryset(qs.order_by("-updated_at"))
         return self.get_paginated_response(
-            ThreadSerializer(page, many=True, context={"request": request}).data
+            ThreadSerializer(page, many=True, context={"request": request, "thread_summaries": thread_summaries(page, request.user)}).data
         )
 
     def post(self, request):

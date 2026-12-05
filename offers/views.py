@@ -63,7 +63,7 @@ class ProposalSerializer(serializers.ModelSerializer):
     def get_interactive(self, obj) -> dict:
         from offers.workspace import workspace_summary
 
-        return workspace_summary(obj)
+        return workspace_summary(obj, self.context.get("current_publications"))
 
     variants = ProposalVariantSerializer(many=True, read_only=True)
 
@@ -173,7 +173,17 @@ class ProposalListCreateView(GenericAPIView):
         if proposal_status := request.query_params.get("status"):
             qs = qs.filter(status=proposal_status)
         page = self.paginate_queryset(qs)
-        return self.get_paginated_response(ProposalSerializer(page, many=True).data)
+        from offers.models import ProposalWorkspace
+        from offers.workspace import current_publications
+        workspaces = []
+        for proposal in page:
+            try:
+                workspaces.append(proposal.workspace)
+            except ProposalWorkspace.DoesNotExist:
+                pass
+        return self.get_paginated_response(ProposalSerializer(
+            page, many=True, context={"current_publications": current_publications(workspaces)}
+        ).data)
 
     def post(self, request):
         self.permission_classes = [require("offers.create")]

@@ -1,6 +1,7 @@
 from datetime import datetime, time
 
 from django.db import transaction
+from django.db.models import Prefetch
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from rest_framework import serializers
@@ -238,10 +239,12 @@ class OrderServiceSerializer(serializers.ModelSerializer):
         return obj.responsible.get_full_name() if obj.responsible_id else ""
 
     def get_passengers_count(self, obj) -> int:
+        if hasattr(obj, "_list_passengers"):
+            return len(obj._list_passengers)
         return obj.passengers.exclude(status__in=["cancelled", "replaced"]).count()
 
     def get_passengers(self, obj):
-        rows = obj.passengers.select_related("participant", "participant__person").exclude(
+        rows = obj._list_passengers if hasattr(obj, "_list_passengers") else obj.passengers.select_related("participant", "participant__person").exclude(
             status__in=["cancelled", "replaced"]
         )
         return [
@@ -269,7 +272,10 @@ class ServiceListView(GenericAPIView):
     def get(self, request):
         qs = OrderService.objects.filter(
             tenant_id=request.user.tenant_id, archived_at__isnull=True
-        ).select_related("order", "supplier").prefetch_related("order__participants")
+        ).select_related("order", "supplier", "responsible").prefetch_related(Prefetch(
+            "passengers", queryset=ServicePassenger.objects.exclude(status__in=["cancelled", "replaced"])
+            .select_related("participant__person"), to_attr="_list_passengers",
+        ))
         if kind := request.query_params.get("kind"):
             qs = qs.filter(kind=kind)
         if service_status := request.query_params.get("status"):

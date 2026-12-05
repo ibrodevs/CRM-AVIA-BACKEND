@@ -15,6 +15,17 @@ Internet -> Nginx :80/:443 -> 127.0.0.1:8000 -> Django/Gunicorn
 PostgreSQL is never published to the public network. Django is bound only to
 `127.0.0.1`, so all public traffic must pass through Nginx.
 
+Gunicorn defaults to three processes with two threads each on the 2 vCPU /
+4 GB host. This allows unrelated HTTP requests to proceed during supplier I/O.
+`GUNICORN_THREADS=1` restores synchronous workers. Processes recycle after
+1000 requests plus up to 100 requests of jitter; these values are configurable
+through `GUNICORN_MAX_REQUESTS` and `GUNICORN_MAX_REQUESTS_JITTER`.
+
+The Nginx template includes `deploy/nginx/performance.inc` for JSON compression
+and an upstream keepalive pool. Preserve the existing TLS configuration when
+updating an installed site, run `nginx -t`, then reload. API responses are not
+cached. If the deployment path changes, update the include path too.
+
 ## 1. Server packages
 
 Install Docker Engine + Compose plugin, Nginx and Certbot. Keep UFW open only for
