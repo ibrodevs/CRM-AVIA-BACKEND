@@ -117,3 +117,32 @@ def test_pending_batch_reads_current_revision_and_live_source_state(tenant, admi
     proposal.archived_at = timezone.now()
     proposal.save()
     assert pending_sources([row])[row.pk] is False
+
+
+def test_registry_does_not_load_large_form_records_but_detail_preserves_them(tenant, admin_user):
+    records = [{"scope": "editor", "fields": {"content": "x" * 2_000_000}}]
+    row = WorkspaceDraft.objects.create(
+        tenant=tenant, owner=admin_user, responsible=admin_user, key="large-local-form", source="local",
+        meta={"status": "unsent", "title": "Large draft"}, records=records,
+    )
+    client = APIClient()
+    client.force_authenticate(admin_user)
+    with CaptureQueriesContext(connection) as queries:
+        response = client.get("/api/v1/work-drafts/")
+    assert response.status_code == 200
+    assert response.json()["results"][0]["id"] == str(row.pk)
+    assert len(response.content) < 2000
+    assert not any('"common_workspacedraft"."records"' in query["sql"] for query in queries)
+    detail = client.get(f"/api/v1/work-drafts/{row.pk}/")
+    assert detail.status_code == 200 and detail.json()["records"] == records
+
+
+def test_proposal_registry_services_have_stable_order_and_do_not_bump_version(tenant, admin_user):
+    proposal = Proposal.objects.create(tenant=tenant, number="STABLE", created_by=admin_user)
+    ProposalWorkspace.objects.create(proposal=proposal, draft={"groups": [{"options": [{"kind": "rail"}, {"kind": "avia"}]}]})
+    client = APIClient()
+    client.force_authenticate(admin_user)
+    first = client.get("/api/v1/work-drafts/").json()["results"][0]
+    second = client.get("/api/v1/work-drafts/").json()["results"][0]
+    assert first["services"] == second["services"] == ["avia", "rail"]
+    assert first["version"] == second["version"]

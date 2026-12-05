@@ -118,7 +118,7 @@ def refresh_sources(user):
                         "number": p.number,
                         "status": "unsent" if pending else "sent",
                         "stage": ws.stage,
-                        "services": list(
+                        "services": sorted(
                             {
                                 o.get("kind", "other")
                                 for g in ws.draft.get("groups", [])
@@ -181,7 +181,7 @@ def refresh_sources(user):
     existing = {(row.owner_id, row.key): row for row in WorkspaceDraft.objects.filter(
         tenant_id=user.tenant_id, key__in=[entry[0] for entry in sources],
         owner_id__in={entry[1].created_by_id or user.pk for entry in sources},
-    )} if sources else {}
+    ).defer("records")} if sources else {}
     for key, obj, source, meta, edited in sources:
         order = obj.order if obj.order_id else None
         owner = obj.created_by or user
@@ -207,7 +207,7 @@ def refresh_sources(user):
             row.meta = meta
             row.last_edited_at = edited
             row.version += 1
-            row.save()
+            row.save(update_fields=["meta", "last_edited_at", "version", "updated_at"])
 
 
 def present(row):
@@ -260,7 +260,7 @@ class DraftListView(APIView):
     def get(self, request):
         refresh_sources(request.user)
         check_draft_reminders(user=request.user)
-        rows = list(visible(request.user).select_related("responsible").order_by("-last_edited_at"))
+        rows = list(visible(request.user).select_related("responsible").defer("records").order_by("-last_edited_at"))
         pending = pending_sources([row for row in rows if row.meta.get("status") == "unsent"])
         return Response(
             {
@@ -360,7 +360,7 @@ def check_draft_reminders(user=None):
 
     qs = WorkspaceDraft.all_objects.filter(
         archived_at__isnull=True, remind_at__lte=timezone.now()
-    ).select_related("responsible")
+    ).select_related("responsible").defer("records")
     if user:
         qs = qs.filter(tenant_id=user.tenant_id, responsible=user)
     count = 0
