@@ -189,3 +189,8 @@ def test_segment_preserves_combined_allowances_and_explicit_conditions():
     assert segment["changeable"] is True
     missing = TTBookingAdapter()._segment({})
     assert "refundable" not in missing and "hand_baggage" not in missing
+
+
+@pytest.mark.parametrize('value, expected', [({'code':'320','name':'Airbus A320'}, 'Airbus A320'), ('Boeing 737', 'Boeing 737'), (None, '')])
+def test_segment_preserves_aircraft_from_supplier(value, expected):
+    assert TTBookingAdapter()._segment({'aircraft': value})['aircraft'] == expected

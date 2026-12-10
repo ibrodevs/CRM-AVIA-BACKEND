@@ -66,6 +66,7 @@ class TestDocuments:
         document = Document.objects.get(pk=body["id"])
         assert document.versions.count() == 1
 
+    @override_settings(X_FRAME_OPTIONS="DENY")
     def test_document_can_be_opened_inline_without_changing_download_default(
         self, admin_client, order
     ):
@@ -86,6 +87,10 @@ class TestDocuments:
 
         assert download["Content-Disposition"].startswith("attachment;")
         assert preview["Content-Disposition"].startswith("inline;")
+        assert preview["X-Frame-Options"] == "SAMEORIGIN"
+        supplier = admin_client.get(f"/api/v1/documents/{created['id']}/supplier-pdf/")
+        assert supplier.status_code == 200
+        assert supplier["X-Frame-Options"] == "SAMEORIGIN"
 
     def test_document_download_when_file_missing_on_disk_returns_404(
         self, admin_client, order

@@ -271,9 +271,34 @@ class SupplierSettingsView(APIView):
         if setting is None:
             setting = WorkspaceSetting.objects.filter(tenant_id=supplier.tenant_id, owner=request.user, namespace=namespace).first()
         value = dict(setting.value) if setting else {}
-        if 'api' in value:
-            value['api'] = {key: entry for key, entry in value['api'].items() if key in {'url', 'version'}}
-        return Response({'value': value})
+        from integrations.adapters import AdapterError, get_adapter
+
+        api = {key: entry for key, entry in value.get('api', {}).items() if key in {'url', 'version'}}
+        connections = []
+        for credential in supplier.credentials.filter(tenant_id=supplier.tenant_id, archived_at__isnull=True).order_by('-last_verified_at', '-created_at'):
+            try:
+                environment = get_adapter(credential.provider_adapter).configured_environment()
+            except AdapterError:
+                environment = ''
+            if environment and credential.environment != environment:
+                continue
+            connections.append({
+                'provider_adapter': credential.provider_adapter,
+                'environment': credential.environment,
+                'status': credential.status,
+                'last_verified_at': credential.last_verified_at,
+                'has_secrets': bool(credential.encrypted_secrets),
+            })
+        if connections:
+            connection = connections[0]
+            api.update({
+                'provider_adapter': connection['provider_adapter'],
+                'environment': connection['environment'],
+                'status': 'Реквизиты настроены' if connection['status'] == 'active' else 'Ошибка проверки' if connection['status'] == 'failed' else 'Требует проверки',
+                'lastSync': connection['last_verified_at'],
+            })
+        value['api'] = api
+        return Response({'value': value, 'connections': connections})
 
     def patch(self, request, supplier_id):
         from django.db import transaction

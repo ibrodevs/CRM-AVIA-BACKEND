@@ -289,6 +289,7 @@ class DocumentDownloadView(APIView):
             f'{disposition}; filename="{version.original_name or document.title}"'
         )
         response["X-Content-Type-Options"] = "nosniff"
+        response["X-Frame-Options"] = "SAMEORIGIN"
         return response
 
 

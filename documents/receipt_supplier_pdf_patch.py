@@ -1251,6 +1251,7 @@ def install_receipt_supplier_pdf_patch() -> None:
             disposition = "attachment" if request.query_params.get("disposition") == "attachment" else "inline"
             response["Content-Disposition"] = f'{disposition}; filename="{version.original_name or document.title}"'
             response["X-Content-Type-Options"] = "nosniff"
+            response["X-Frame-Options"] = "SAMEORIGIN"
             # Рабочая копия пересобирается при каждой правке стоимости и при
             # закрытии тарифа на IT, а адрес у неё один и тот же. Без запрета
             # кеширования браузер показывал бы прежний файл, и правка выглядела

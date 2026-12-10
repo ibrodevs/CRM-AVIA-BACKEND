@@ -221,7 +221,7 @@ class OrderListSerializer(serializers.ModelSerializer):
 
     passenger_picker = serializers.SerializerMethodField()
 
-    def get_passenger_picker(self, obj):
+    def get_passenger_picker(self, obj) -> dict | None:
         if not self.context.get('passenger_picker'):
             return None
         members = [m for m in obj.participants.all() if not m.archived_at and m.status != 'removed' and m.person_id]

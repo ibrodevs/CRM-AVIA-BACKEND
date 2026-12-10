@@ -181,6 +181,7 @@ class UserPreferenceSerializer(serializers.ModelSerializer):
             "language",
             "page_size",
             "start_page",
+            "auto_collapse_navigation",
             "notification_channels",
             "notification_categories",
         ]

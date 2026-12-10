@@ -358,6 +358,7 @@ class TTBookingAdapter(TTBookingAsyncMixin, JsonProviderAdapter):
 
     def _segment(self, raw):
         carrier = raw.get("carrier") or {}
+        aircraft = self._item(raw.get("aircraft") or raw.get("airplane") or raw.get("plane") or raw.get("equipment"))
         return {
             "origin": self._item(raw.get("locationBegin"))["code"],
             "destination": self._item(raw.get("locationEnd"))["code"],
@@ -365,6 +366,7 @@ class TTBookingAdapter(TTBookingAsyncMixin, JsonProviderAdapter):
             "arrival": raw.get("dateEnd"),
             "airline": self._item(carrier)["code"],
             "flight_number": str(raw.get("flightNumber") or ""),
+            "aircraft": aircraft["name"] or aircraft["code"],
             "cabin": str(raw.get("serviceClass") or "").lower(),
             "booking_class": str(raw.get("bookingClass") or ""),
             "fare_basis": str(raw.get("fareBasis") or ""),

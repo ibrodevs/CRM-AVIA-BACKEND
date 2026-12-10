@@ -42,7 +42,7 @@ def test_static_remarks_survive_offer_order_preflight_and_booking(admin_client, 
     [{"remarkId": 7}, {"remarkId": 7}],
 ])
 def test_invalid_or_deleted_remarks_never_create_orders(value, tenant, hb_supplier, gateway):
-    with pytest.raises(AdapterError, match=''):
+    with pytest.raises(AdapterError):
         validated_remarks(HotelbookAdapter(), AdapterContext(tenant_id=tenant.pk, supplier_id=hb_supplier.pk), value)
     assert not any(row[0] == 'POST' and row[1].endswith('/orders') for row in gateway.calls)
 

@@ -400,7 +400,7 @@ class HotelbookAdapter(ProviderAdapter):
 
     def _dictionary_cache_key(self, credential, config, resource, params=None):
         return self._cache_key(
-            credential, config, f"dict:{resource}:{json.dumps(params or {}, sort_keys=True)}"
+            credential, config, f"dict:{resource}:{json.dumps(params or {}, sort_keys=True, separators=(",", ":"))}"
         )
 
     def _dictionary(self, ctx, config, resource, params=None):

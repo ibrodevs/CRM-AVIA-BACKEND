@@ -1,7 +1,7 @@
 from datetime import datetime, time
 
 from django.db import transaction
-from django.db.models import Prefetch
+from django.db.models import Case, IntegerField, Prefetch, When
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from rest_framework import serializers
@@ -403,6 +403,12 @@ class SearchCancelView(APIView):
         return Response(SearchSessionSerializer(session).data)
 
 
+class SearchOfferFiltersSerializer(serializers.Serializer):
+    sort = serializers.ChoiceField(choices=["best", "cheap", "fast", "early"], default="best")
+    max_price = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0, required=False)
+    supplier = serializers.UUIDField(required=False)
+
+
 class SearchOffersView(GenericAPIView):
     permission_classes = [require("services.search")]
     pagination_class = DefaultPagination
@@ -410,20 +416,27 @@ class SearchOffersView(GenericAPIView):
     def get(self, request, search_id):
         session = _get_session(request, search_id)
         qs = session.offers.all()
-        params = request.query_params
-        sort = params.get("sort", "best")
-        if sort == "cheap":
-            qs = qs.order_by("price_amount")
-        elif sort == "fast" and session.kind == "avia":
-            qs = qs.order_by("price_amount")
-        elif sort == "early":
-            qs = qs.order_by("created_at")
-        else:
-            qs = qs.order_by("price_amount")
-        if max_price := params.get("max_price"):
-            qs = qs.filter(price_amount__lte=max_price)
+        filters = SearchOfferFiltersSerializer(data=request.query_params)
+        filters.is_valid(raise_exception=True)
+        params = filters.validated_data
+        if "max_price" in params:
+            qs = qs.filter(price_amount__lte=params["max_price"])
         if supplier := params.get("supplier"):
             qs = qs.filter(supplier_id=supplier)
+        sort = params["sort"]
+        if sort == "fast" and session.kind in ("avia", "rail"):
+            from services.offer_sorting import offer_duration_minutes
+
+            # Rank before pagination; do not load large provider snapshots to sort.
+            rows = sorted(qs.values_list("id", "itinerary", "price_amount"),
+                          key=lambda row: (offer_duration_minutes(row[1]), row[2], str(row[0])))
+            ranking = Case(*(When(pk=row[0], then=index) for index, row in enumerate(rows)),
+                           default=len(rows), output_field=IntegerField())
+            qs = qs.order_by(ranking, "id")
+        elif sort == "early":
+            qs = qs.order_by("created_at", "id")
+        else:
+            qs = qs.order_by("price_amount", "id")
         page = self.paginate_queryset(qs)
         response = self.get_paginated_response(ServiceOfferSerializer(page, many=True).data)
         response.data["session_status"] = session.status

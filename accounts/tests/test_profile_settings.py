@@ -233,3 +233,11 @@ def test_integrations_only_role_can_manage_keys_without_order_access(tenant):
     response = client.post(path, {'action': 'settings.api_access.revoke', 'resource_id': created.json()['id']}, format='json')
     assert response.status_code == 201, response.content
     assert client.get(path + '?action=integration.api_key.generate').json() == []
+
+
+def test_navigation_auto_collapse_preference_round_trip(admin_client):
+    path = '/api/v1/me/preferences/'
+    assert admin_client.get(path).json()['auto_collapse_navigation'] is True
+    response = admin_client.patch(path, {'auto_collapse_navigation': False}, format='json')
+    assert response.status_code == 200
+    assert admin_client.get('/api/v1/me/').json()['preferences']['auto_collapse_navigation'] is False

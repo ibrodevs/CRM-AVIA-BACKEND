@@ -188,6 +188,7 @@ class UserPreference(models.Model):
     language = models.CharField(max_length=8, default="ru")
     page_size = models.PositiveSmallIntegerField(default=25)
     start_page = models.CharField(max_length=64, default="dashboard")
+    auto_collapse_navigation = models.BooleanField(default=True)
     notification_channels = models.JSONField(default=dict, blank=True)
     notification_categories = models.JSONField(default=dict, blank=True)
     updated_at = models.DateTimeField(auto_now=True)

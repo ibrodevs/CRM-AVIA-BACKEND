@@ -24,14 +24,14 @@ class PersonSerializer(serializers.ModelSerializer):
     document_summary = serializers.SerializerMethodField()
     loyalty_count = serializers.SerializerMethodField()
 
-    def get_document_summary(self, obj):
+    def get_document_summary(self, obj) -> dict[str, int]:
         from django.utils import timezone
         docs = [d for d in obj.documents.all() if not d.archived_at and d.status == "active"]
         today = timezone.localdate()
         return {"total": len(docs), "valid": sum(not d.expires_at or d.expires_at >= today for d in docs),
                 "expired": sum(bool(d.expires_at and d.expires_at < today) for d in docs)}
 
-    def get_loyalty_count(self, obj):
+    def get_loyalty_count(self, obj) -> int:
         return sum(not card.archived_at and card.status == "active" for card in obj.loyalty_cards.all())
 
     def validate_travel_preferences(self, value):
@@ -171,7 +171,7 @@ class ClientProfileSerializer(serializers.ModelSerializer):
 class CompanySerializer(serializers.ModelSerializer):
     contacts = serializers.SerializerMethodField()
 
-    def get_contacts(self, obj):
+    def get_contacts(self, obj) -> list[dict]:
         if hasattr(obj, "_list_contacts"):
             return [{"person_id": str(c.person_id), "name": c.person.full_name, "role": c.role, "is_primary": c.is_primary}
                     for c in obj._list_contacts]
@@ -263,7 +263,7 @@ class DepartmentSerializer(serializers.ModelSerializer):
 class EmployeeSerializer(serializers.ModelSerializer):
     policy_context = serializers.SerializerMethodField()
 
-    def get_policy_context(self, obj):
+    def get_policy_context(self, obj) -> dict:
         from crm.passenger_policy import employee_policy_context
         from travel_policy.models import TravelPolicy
         if "passenger_company_contexts" in self.context:

@@ -94,3 +94,18 @@ def test_search_priority_round_trip_uses_supplier_ids(admin_client):
     payload = admin_client.get("/api/v1/supplier-search-priorities/").json()
     assert payload[0]["ordered_suppliers"] == [second["id"], first["id"]]
     assert payload[0]["fallback_supplier"] == first["id"]
+
+
+def test_supplier_settings_show_connection_metadata_without_returning_secrets(admin_client):
+    supplier = create_supplier(admin_client)
+    result = admin_client.post(f"/api/v1/suppliers/{supplier['id']}/credentials/", {
+        "provider_adapter": "mock", "environment": "sandbox", "secrets": {"api_key": "private-value"},
+    }, format="json")
+    assert result.status_code == 201
+    response = admin_client.get(f"/api/v1/suppliers/{supplier['id']}/settings/")
+    assert response.status_code == 200
+    data = response.json()
+    assert data['value']['api']['provider_adapter'] == 'mock'
+    assert data['value']['api']['environment'] == 'sandbox'
+    assert data['connections'][0]['has_secrets'] is True
+    assert 'private-value' not in response.content.decode()
