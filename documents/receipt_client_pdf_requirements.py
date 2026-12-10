@@ -838,7 +838,7 @@ def _parse_partner_hotel(text: str) -> dict | None:
         guest = _clean(guest_match.group(1)) if guest_match else ""
     meal_match = re.search(r"Meal\s+type\s+(.+?)\s+Deposit\b", flat, re.IGNORECASE)
     meal_text = _clean(meal_match.group(1)) if meal_match else ""
-    meal = "Завтрак" if "breakfast" in meal_text.lower() else (meal_text or "Без питания")
+    meal = "Завтрак" if "breakfast" in meal_text.lower() else meal_text
     deposit_match = re.search(r"Deposit\s+Deposit\s+(.+?)\s+GPS\b", flat, re.IGNORECASE)
     deposit = _clean(deposit_match.group(1)) if deposit_match else ""
     gps_match = re.search(r"GPS\s+(-?\d{1,3}[.,]\d+\s+-?\d{1,3}[.,]\d+)", flat, re.IGNORECASE)

@@ -151,6 +151,11 @@ def _hotel_details(text, fields):
     if not country and re.search(r"(?:\bРоссия\b|\bRussia\b)", address, re.I):
         country = "Россия"
     if not city:
+        address_city = re.search(r"(?:^|,\s*)(?:Россия|Russia)\s*,\s*(?:г\.?\s+)?([^,]+)", address, re.I)
+        candidate = re.sub(r"\s*-\s*", "-", _clean(address_city.group(1))) if address_city else ""
+        if candidate and re.fullmatch(r"[^\W\d_][^\d,]{1,59}", candidate):
+            city = candidate
+    if not city:
         for candidate in ("Москва", "Пекин", "Обь", "Shenzhen"):
             if re.search(rf"\b{candidate}\b", address, re.I):
                 city = candidate
@@ -208,7 +213,7 @@ def _hotel_details(text, fields):
     elif "all inclusive" in meal_lower:
         meal = "All Inclusive"
     else:
-        meal = "Другое" if meal_text else "Без питания"
+        meal = "Другое" if meal_text else ""
 
     guest_names = [
         _clean(name)
