@@ -330,7 +330,14 @@ def _hotel_details(text, fields):
         "issueDate": _full_date(issue_date),
         "supplierOrderNo": supplier_order,
         "hotelBookingNo": hotel_booking,
-        "bookingStatus": "Подтверждено",
+        "bookingStatus": _clean(fields.get("bookingStatus") or fields.get("booking_status")) or _match_value(
+            flat,
+            [
+                r"(?:Статус(?:\s+бронирования)?(?:\s+Booking\s+status)?|Booking\s+status)\s*[:\-]?\s*"
+                r"(Подтвержден[оаы]|Confirmed|Cancelled|Отменено|Pending|Ожидает подтверждения)\b",
+                r"Бронирование\s+(подтверждено)\b",
+            ],
+        ),
         "hotel": {
             "name": hotel_name,
             "category": f"{category}*" if category else "",
