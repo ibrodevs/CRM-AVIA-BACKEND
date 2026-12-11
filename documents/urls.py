@@ -1,10 +1,6 @@
 from django.urls import path
 
-from documents.receipt_parser_patch_safe import install_receipt_parser_patch
-
-install_receipt_parser_patch()
-
-from documents import views as v  # noqa: E402 - install parser patch before view import
+from documents import views as v
 
 urlpatterns = [
     path("documents/", v.DocumentListCreateView.as_view(), name="document-list"),

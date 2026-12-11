@@ -164,7 +164,7 @@ def _hotel_details(text, fields):
     phone = _match_value(
         flat,
         [
-            r"Телефон\s*Phone\s+(\+?\d[\d ()-]{7,})(?=\s+Электронный)",
+            r"Телефон\s*Phone\s+(\+?\d[\d ()+,\-]{7,})(?=\s+Электронный)",
         ],
     )
     if not phone and partner:

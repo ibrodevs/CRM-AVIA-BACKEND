@@ -8,6 +8,12 @@ def _clean(value: str) -> str:
     return re.sub(r"\s+", " ", value or "").strip()
 
 
+def _same_hotel_term(left: str, right: str) -> bool:
+    def key(value: str) -> str:
+        return re.sub(r"\s*([,.;:])\s*", r"\1", _clean(value)).casefold()
+    return bool(_clean(left)) and key(left) == key(right)
+
+
 def _modern_route_codes(text: str) -> list[str]:
     flat = _clean(text)
     match = re.search(
@@ -98,6 +104,59 @@ def _russian_hotel_terms(text: str) -> dict[str, str]:
     }
 
 
+def _bilingual_hotel_details(fields: dict, text: str) -> None:
+    """Keep the labelled Hotelbook layout separate from its column headings."""
+    flat = _clean(text)
+    if not all(re.search(label, flat, re.I) for label in (r"Hotel\s+voucher", r"Guest\s+name", r"Room\s+type")):
+        return
+    headings = {"тип номера", "room type", "фи гостя", "guest name", "тип питания", "meal type"}
+    passengers = fields.get("passengers")
+    if isinstance(passengers, list):
+        guests = [row for row in passengers if not isinstance(row, dict) or _clean(str(row.get("name") or "")).casefold() not in headings]
+        if len(guests) != len(passengers):
+            fields["passengers"] = guests
+            fields["passenger_name"] = ", ".join(str(row.get("name")) for row in guests if isinstance(row, dict) and row.get("name"))
+
+    hotel = fields.setdefault("hotel", {})
+    if isinstance(hotel, dict):
+        name = re.search(r"voucher\s+upon\s+arrival\s+(.+?\d\s*\*)", flat, re.I)
+        if name:
+            hotel["name"] = _clean(name.group(1))
+            fields["issuer"] = hotel["name"]
+            segments = fields.get("segments")
+            if isinstance(segments, list) and len(segments) == 1 and isinstance(segments[0], dict):
+                segments[0]["to"] = hotel["name"]
+        # pdfminer keeps the table values together after all bilingual labels.
+        # Prefer that spelling to a text layer which joins words at line ends.
+        contact = re.search(
+            r"Hotel\s+information\s+((?:Россия|Russia)\s*,.+?)\s+"
+            r"(\+?\d[\d ()+,\-]{7,})\s+([\w.+-]+@[\w.-]+\.[A-Za-zА-Яа-я]{2,})",
+            flat, re.I,
+        )
+        if contact:
+            hotel.update(address=_clean(contact.group(1)), phone=_clean(contact.group(2)), email=contact.group(3))
+
+    def take(pattern: str) -> str:
+        match = re.search(pattern, flat, re.I)
+        return _clean(match.group(1)) if match else ""
+
+    terms = fields.setdefault("hotelTerms", {})
+    if not isinstance(terms, dict):
+        return
+    arrival = take(r"(Если\s+Вы\s+прибываете\s+в\s+отель.+?)(?=\s+В\s+случае\s+незаезда|\s+По\s+правилам\s+отеля)")
+    documents = take(r"(Заселение\s+граждан\s+России.+?)(?=\s+При\s+отмене\s+или\s+изменении\s+заказа)")
+    deposit = take(r"(По\s+правилам\s+отеля\s+при\s+регистрации.+?Неиспользованный\s+депозит.+?отеля\s*\.)")
+    no_show = take(r"(В\s+случае\s+незаезда\s+гостя.+?no-show[»\"]?\s*\.)")
+    cancellation = take(r"(При\s+отмене\s+или\s+изменении\s+заказа.+?договора\s*\.)")
+    if arrival or documents:
+        terms["important"] = " ".join(value for value in (arrival, documents) if value)
+    for key, value in (("deposit", deposit), ("noShow", no_show), ("cancellation", cancellation)):
+        if value:
+            terms[key] = value
+    if _same_hotel_term(terms.get("amendment", ""), terms.get("cancellation", "")):
+        terms["amendment"] = ""
+
+
 def install_receipt_client_pdf_finalizer() -> None:
     from documents import services
 
@@ -182,6 +241,7 @@ def install_receipt_client_pdf_finalizer() -> None:
                         segment["toCode"] = codes[index + 1]
 
         if service_kind in {"hotel", "гостиница", "отель"}:
+            _bilingual_hotel_details(fields, text)
             terms = fields.get("hotelTerms")
             if not isinstance(terms, dict):
                 terms = {}
@@ -194,13 +254,11 @@ def install_receipt_client_pdf_finalizer() -> None:
             parsed_terms = _russian_hotel_terms(text)
             if parsed_terms:
                 terms.update(parsed_terms)
-            def same_term(left: str, right: str) -> bool:
-                return bool(_clean(left)) and _clean(left).casefold() == _clean(right).casefold()
-            if same_term(terms.get("guestComment", ""), terms.get("important", "")):
+            if _same_hotel_term(terms.get("guestComment", ""), terms.get("important", "")):
                 terms["guestComment"] = ""
-            if same_term(terms.get("noShow", ""), terms.get("cancellation", "")):
+            if _same_hotel_term(terms.get("noShow", ""), terms.get("cancellation", "")):
                 terms["noShow"] = ""
-            if same_term(terms.get("amendment", ""), terms.get("cancellation", "")):
+            if _same_hotel_term(terms.get("amendment", ""), terms.get("cancellation", "")):
                 terms["amendment"] = ""
             rooms = fields.get("rooms") if isinstance(fields.get("rooms"), list) else []
             has_early = bool(re.search(r"Ранний\s+заезд", text, re.IGNORECASE))
@@ -229,6 +287,9 @@ def install_receipt_client_pdf_finalizer() -> None:
                 raw["hotelTerms"] = fields["hotelTerms"]
             if fields.get("rooms"):
                 raw["rooms"] = fields["rooms"]
+            if fields.get("hotel"):
+                raw["hotel"] = fields["hotel"]
+                raw["issuer"] = fields.get("issuer", "")
         return result
 
     wrapped._client_pdf_finalizer = True

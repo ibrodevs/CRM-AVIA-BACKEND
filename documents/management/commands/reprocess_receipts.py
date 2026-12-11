@@ -4,7 +4,6 @@ from django.db import transaction
 from documents import services
 from documents.models import ReceiptImportJob
 from documents.receipt_metadata import receipt_document_metadata
-from documents.receipt_parser_patch_safe import install_receipt_parser_patch
 
 
 class Command(BaseCommand):
@@ -15,11 +14,9 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true", help="Не сохранять изменения.")
 
     def handle(self, *args, **options):
-        # Management commands do not necessarily load ``documents.urls``, where
-        # the supplier-layout parser is installed for HTTP requests.  Install it
-        # here as well and resolve the function from the module at call time so
-        # reprocessing uses exactly the same parser as a fresh upload.
-        install_receipt_parser_patch()
+        # AppConfig.ready installs the complete parser for both HTTP requests
+        # and commands. Reinstalling an early layout wrapper here would run it
+        # after finalization and overwrite the corrected supplier fields.
         jobs = (
             ReceiptImportJob.objects.select_related("file_version__document", "draft")
             .filter(file_version__isnull=False, draft__confirmed_at__isnull=True)
