@@ -19,6 +19,15 @@ from suppliers.models import Supplier, SupplierCredential, SupplierMarkupRule, S
 
 class SupplierSerializer(serializers.ModelSerializer):
     metrics = serializers.SerializerMethodField()
+    connection_type = serializers.SerializerMethodField()
+
+    def get_connection_type(self, obj) -> str:
+        api_suppliers = self.context.get("api_supplier_ids")
+        connected = obj.pk in api_suppliers if api_suppliers is not None else obj.credentials.filter(
+            tenant_id=obj.tenant_id, archived_at__isnull=True,
+        ).exists()
+        automation = obj.automation_capabilities or {}
+        return "api" if connected or automation.get("adapter") or automation.get("api_url") else "local"
 
     def get_metrics(self, obj) -> dict:
         from crm.entity_metrics import supplier_metrics
@@ -49,6 +58,7 @@ class SupplierSerializer(serializers.ModelSerializer):
             "phone",
             "email",
             "automation_capabilities",
+            "connection_type",
             "created_at",
             "version",
         ]
@@ -135,7 +145,13 @@ class SupplierListCreateView(GenericAPIView):
         page = self.paginate_queryset(qs)
         from crm.entity_metrics import supplier_metrics_batch
         metrics = supplier_metrics_batch(request.user.tenant_id, [row.pk for row in page])
-        return self.get_paginated_response(SupplierSerializer(page, many=True, context={"supplier_metrics": metrics}).data)
+        api_supplier_ids = set(SupplierCredential.objects.filter(
+            tenant_id=request.user.tenant_id, supplier_id__in=[row.pk for row in page],
+            archived_at__isnull=True,
+        ).values_list("supplier_id", flat=True))
+        return self.get_paginated_response(SupplierSerializer(page, many=True, context={
+            "supplier_metrics": metrics, "api_supplier_ids": api_supplier_ids,
+        }).data)
 
     def post(self, request):
         self.permission_classes = [require("suppliers.change")]
