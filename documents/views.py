@@ -35,6 +35,11 @@ class DocumentListCreateView(GenericAPIView):
         params = request.query_params
         if order_id := params.get("order"):
             qs = qs.filter(order_id=order_id)
+        if supplier_id := params.get("supplier"):
+            from rest_framework import serializers
+            supplier_id = serializers.UUIDField().run_validation(supplier_id)
+            from django.db.models import Q
+            qs = qs.filter(Q(supplier_id=supplier_id) | Q(metadata__supplier_id=str(supplier_id)))
         if company_id := params.get("company"):
             qs = qs.filter(company_id=company_id)
         if person_id := params.get("person"):

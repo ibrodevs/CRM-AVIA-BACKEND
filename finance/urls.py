@@ -1,8 +1,15 @@
 from django.urls import path
 
+from finance import accounting as a
 from finance import views as v
 
 urlpatterns = [
+    path("accounting/issuer/", a.AccountingIssuerView.as_view()),
+    path("accounting/profiles/<str:kind>/<uuid:counterparty_id>/", a.AccountingProfileView.as_view()),
+    path("accounting/documents/", a.AccountingDocumentsView.as_view()),
+    path("accounting/preview/", a.AccountingPreviewView.as_view()),
+    path("accounting/documents/<uuid:record_id>/file/", a.AccountingFileView.as_view()),
+    path("accounting/documents/<uuid:record_id>/void/", a.AccountingVoidView.as_view()),
     path("finance/overview/", v.FinanceOverviewView.as_view(), name="finance-overview"),
     path("finance/documents/", v.FinanceDocumentView.as_view(), name="finance-documents"),
     path("finance/accounts/", v.AccountListView.as_view(), name="finance-accounts"),

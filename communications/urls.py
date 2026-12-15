@@ -3,6 +3,7 @@ from django.urls import path
 from communications import views as v
 
 urlpatterns = [
+    path("chat/threads/<uuid:thread_id>/transfer/", v.ThreadTransferView.as_view()),
     path("chat/threads/", v.ThreadListCreateView.as_view(), name="chat-threads"),
     path("chat/threads/<uuid:thread_id>/messages/", v.ThreadMessagesView.as_view(), name="chat-messages"),
     path("chat/threads/<uuid:thread_id>/send/", v.ThreadSendView.as_view(), name="chat-send"),

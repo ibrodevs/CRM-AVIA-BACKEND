@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from accounts.permissions import has_permission, require
 from calendar_app.models import CalendarEvent, Trip, TripConflict
+from calendar_app.trip_workspace import trips_visible_to
 from common.audit import audit
 from common.errors import ApiError
 from common.outbox import emit_event
@@ -18,6 +19,26 @@ from services.travel_presentation import service_booking_reference, service_fare
 
 
 class TripSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        if instance.order_links.exists() or instance.order_id is None:
+            from calendar_app.trip_workspace import trip_data
+            request = self.context.get("request")
+            if request:
+                data = trip_data(instance, request.user)
+                data.update({
+                    "order": str(instance.order_id) if instance.order_id else None,
+                    "order_number": instance.order.number if instance.order_id else "",
+                    "order_status": instance.order.status if instance.order_id else "",
+                    "request_type": instance.order.request_type if instance.order_id else "",
+                    "computed_at": instance.computed_at,
+                    "company_name": self.get_company_name(instance) if instance.order_id else "",
+                    "operator_name": self.get_operator_name(instance) if instance.order_id else "",
+                    "criticality": instance.criticality, "conflicts": self.get_conflicts(instance),
+                    "incidents": [], "group_summary": self.get_group_summary(instance) if instance.order_id else None,
+                })
+                return data
+        return super().to_representation(instance)
+
     order_number = serializers.CharField(source="order.number", read_only=True)
     client_name = serializers.SerializerMethodField()
     company_name = serializers.SerializerMethodField()
@@ -131,6 +152,13 @@ class TripSerializer(serializers.ModelSerializer):
         return rows
 
     def get_documents(self, obj):
+        request = self.context.get("request")
+        if request:
+            from documents.selectors import documents_visible_to
+            if not has_permission(request.user, "documents.view"):
+                return []
+            return [{"id": str(row.pk), "name": row.title, "kind": row.kind, "status": row.status}
+                    for row in documents_visible_to(request.user).filter(order=obj.order)]
         return [
             {
                 "id": str(document.id),
@@ -149,6 +177,9 @@ class TripSerializer(serializers.ModelSerializer):
         ).data
 
     def get_incidents(self, obj):
+        request = self.context.get("request")
+        if request and not has_permission(request.user, "integrations.manage"):
+            return []
         return [
             {
                 "id": incident.id,
@@ -255,7 +286,7 @@ class CalendarEventSerializer(serializers.ModelSerializer):
 
 def _trip_queryset(request):
     return (
-        Trip.objects.filter(tenant_id=request.user.tenant_id, archived_at__isnull=True, order__in=orders_visible_to(request.user))
+        trips_visible_to(request.user).filter(archived_at__isnull=True)
         .select_related(
             "order",
             "order__client_person",
@@ -289,14 +320,14 @@ class TripListView(GenericAPIView):
         if trip_status := params.get("status"):
             qs = qs.filter(status=trip_status)
         page = self.paginate_queryset(qs.order_by("starts_at"))
-        return self.get_paginated_response(TripSerializer(page, many=True).data)
+        return self.get_paginated_response(TripSerializer(page, many=True, context={"request": request}).data)
 
 
 class TripConflictsView(APIView):
     permission_classes = [require("orders.view")]
 
     def get(self, request, trip_id):
-        trip = Trip.objects.filter(pk=trip_id, tenant_id=request.user.tenant_id).first()
+        trip = trips_visible_to(request.user).filter(pk=trip_id, archived_at__isnull=True).first()
         if trip is None:
             raise ApiError(code="NOT_FOUND", message="Поездка не найдена", status_code=404)
         conflicts = trip.conflicts.filter(resolved_at__isnull=True)
@@ -444,7 +475,7 @@ class CalendarFeedView(APIView):
         return Response(
             {
                 "events": [*CalendarEventSerializer(events.order_by("starts_at")[:500], many=True).data, *extra_events],
-                "trips": TripSerializer(trips.order_by("starts_at")[:500], many=True).data,
+                "trips": TripSerializer(trips.order_by("starts_at")[:500], many=True, context={"request": request}).data,
             }
         )
 
@@ -477,8 +508,8 @@ def _deadline_events(request, from_date, to_date):
             "read_only": source != "order_task",
         }
 
-    tasks = OrderTask.objects.filter(tenant_id=request.user.tenant_id, order__archived_at__isnull=True, archived_at__isnull=True, status__in=["open", "in_progress"]).filter(Q(order__in=visible) | Q(assignee=request.user))
-    for task in between(tasks, "due_at"):
+    tasks = OrderTask.objects.filter(tenant_id=request.user.tenant_id, order__archived_at__isnull=True, archived_at__isnull=True, status__in=["open", "in_progress"]).filter(Q(order__in=visible) | Q(assignee=request.user) | Q(coexecutors=request.user))
+    for task in between(tasks.distinct(), "due_at"):
         rows.append(event(task, "due_at", task.title, "order_task", "task", task.assignee_id))
     services = OrderService.objects.filter(tenant_id=request.user.tenant_id, order__in=visible, archived_at__isnull=True).exclude(status__in=["cancelled", "refunded", "failed"])
     for field, label in (("payment_deadline", "Срок оплаты"), ("ticketing_deadline", "Срок выписки")):

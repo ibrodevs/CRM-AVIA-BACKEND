@@ -20,7 +20,7 @@ from common.money import MoneyField
 from common.outbox import emit_event
 from common.pagination import DefaultPagination
 from integrations.adapters import AdapterContext, AdapterError, adapter_for_service, get_adapter
-from orders.selectors import get_order_or_404
+from orders.selectors import get_order_or_404, orders_visible_to
 from services.models import (
     SERVICE_TRANSITIONS,
     OrderService,
@@ -156,6 +156,29 @@ class ServiceOfferSerializer(serializers.ModelSerializer):
 
 
 class OrderServiceSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        if request and not has_permission(request.user, "finance.view"):
+            for field in ("supplier_cost", "taxes", "agency_fee", "markup", "commission", "discount"):
+                data.pop(field, None)
+        return data
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        for field in ("supplier", "responsible"):
+            obj = attrs.get(field)
+            if obj and request and (obj.tenant_id != request.user.tenant_id or obj.archived_at is not None):
+                raise serializers.ValidationError({field: "Объект недоступен в текущем пространстве"})
+        starts = attrs.get("starts_at", getattr(self.instance, "starts_at", None))
+        ends = attrs.get("ends_at", getattr(self.instance, "ends_at", None))
+        if starts and ends and ends < starts:
+            raise serializers.ValidationError({"ends_at": "Окончание раньше начала"})
+        for field in ("supplier_cost", "client_total", "taxes", "agency_fee", "markup", "commission", "discount"):
+            if attrs.get(field) is not None and attrs[field] < 0:
+                raise serializers.ValidationError({field: "Сумма не может быть отрицательной"})
+        return attrs
+
     fare = serializers.SerializerMethodField()
 
     def get_fare(self, obj):
@@ -271,7 +294,8 @@ class ServiceListView(GenericAPIView):
 
     def get(self, request):
         qs = OrderService.objects.filter(
-            tenant_id=request.user.tenant_id, archived_at__isnull=True
+            tenant_id=request.user.tenant_id, archived_at__isnull=True,
+            order__in=orders_visible_to(request.user).filter(archived_at__isnull=True),
         ).select_related("order", "supplier", "responsible").prefetch_related(Prefetch(
             "passengers", queryset=ServicePassenger.objects.exclude(status__in=["cancelled", "replaced"])
             .select_related("participant__person"), to_attr="_list_passengers",
@@ -283,7 +307,7 @@ class ServiceListView(GenericAPIView):
         if order_id := request.query_params.get("order"):
             qs = qs.filter(order_id=order_id)
         page = self.paginate_queryset(qs.order_by("-created_at"))
-        return self.get_paginated_response(OrderServiceSerializer(page, many=True).data)
+        return self.get_paginated_response(OrderServiceSerializer(page, many=True, context={"request": request}).data)
 
 
 class ServiceExtraSerializer(serializers.ModelSerializer):
@@ -503,7 +527,7 @@ class OrderServicesView(GenericAPIView):
         order = get_order_or_404(request.user, order_id)
         qs = order.services.select_related("supplier", "order").prefetch_related("order__participants").order_by("created_at")
         page = self.paginate_queryset(qs)
-        return self.get_paginated_response(OrderServiceSerializer(page, many=True).data)
+        return self.get_paginated_response(OrderServiceSerializer(page, many=True, context={"request": request}).data)
 
     def post(self, request, order_id):
         """Добавляет услугу в заказ: из offer_id (attach) либо вручную."""
@@ -536,7 +560,7 @@ class OrderServicesView(GenericAPIView):
                     created_by=request.user,
                 )
             else:
-                serializer = OrderServiceSerializer(data=request.data)
+                serializer = OrderServiceSerializer(data=request.data, context={"request": request})
                 serializer.is_valid(raise_exception=True)
                 service = serializer.save(
                     tenant_id=order.tenant_id,
@@ -556,7 +580,7 @@ class OrderServicesView(GenericAPIView):
             _provider_booking_options(service, request.data)
             emit_event("service.updated", service, payload={"action": "created", "order_id": str(order.id)})
             audit("services.created", actor=request.user, resource=service, request=request)
-        return Response(OrderServiceSerializer(service).data, status=http.HTTP_201_CREATED)
+        return Response(OrderServiceSerializer(service, context={"request": request}).data, status=http.HTTP_201_CREATED)
 
 
 class ServiceDetailView(APIView):
@@ -564,7 +588,7 @@ class ServiceDetailView(APIView):
 
     def get(self, request, service_id):
         service = _get_service(request, service_id)
-        return Response(OrderServiceSerializer(service).data)
+        return Response(OrderServiceSerializer(service, context={"request": request}).data)
 
     def patch(self, request, service_id):
         if not has_permission(request.user, "orders.change"):
@@ -580,12 +604,18 @@ class ServiceDetailView(APIView):
                     fields={field: ["Используйте командный endpoint"] for field in forbidden},
                     status_code=400,
                 )
-            serializer = OrderServiceSerializer(service, data=request.data, partial=True)
+            serializer = OrderServiceSerializer(service, data=request.data, partial=True, context={"request": request})
             serializer.is_valid(raise_exception=True)
+            money_fields = {"client_total", "supplier_cost", "taxes", "agency_fee", "markup", "commission", "discount", "currency"}
+            if service.status == "issued" and money_fields.intersection(serializer.validated_data) and not has_permission(request.user, "finance.reconcile"):
+                raise ApiError(code="PERMISSION_DENIED", message="Изменение стоимости оформленной услуги доступно бухгалтеру", status_code=403)
             service = serializer.save(updated_by=request.user, version=service.version + 1)
+            if service.status == "issued" and money_fields.intersection(serializer.validated_data):
+                from finance.accruals import sync_service_obligations
+                sync_service_obligations(service, request.user)
             emit_event("service.updated", service, payload={"action": "patched"})
             audit("services.updated", actor=request.user, resource=service, request=request)
-        return Response(OrderServiceSerializer(service).data)
+        return Response(OrderServiceSerializer(service, context={"request": request}).data)
 
     def delete(self, request, service_id):
         if not has_permission(request.user, "orders.change"):
@@ -618,7 +648,7 @@ def _offer_title(offer: ServiceOffer) -> str:
 
 
 def _get_service(request, service_id) -> OrderService:
-    service = OrderService.objects.filter(pk=service_id, tenant_id=request.user.tenant_id).first()
+    service = OrderService.objects.filter(pk=service_id, tenant_id=request.user.tenant_id, archived_at__isnull=True, order__archived_at__isnull=True).first()
     if service is None:
         raise ApiError(code="NOT_FOUND", message="Услуга не найдена", status_code=404)
     get_order_or_404(request.user, service.order_id)
@@ -729,7 +759,7 @@ class ServicePassengersView(APIView):
 
     def get(self, request, service_id):
         service = _get_service(request, service_id)
-        return Response(OrderServiceSerializer(service).data["passengers"])
+        return Response(OrderServiceSerializer(service, context={"request": request}).data["passengers"])
 
     def put(self, request, service_id):
         if not has_permission(request.user, "orders.change"):
@@ -749,7 +779,7 @@ class ServicePassengersView(APIView):
             service.save(update_fields=["version", "updated_by", "updated_at"])
             emit_event("service.updated", service, payload={"action": "passengers_changed"})
             audit("services.passengers_changed", actor=request.user, resource=service, request=request)
-        return Response(OrderServiceSerializer(service).data)
+        return Response(OrderServiceSerializer(service, context={"request": request}).data)
 
 
 class ServiceManualBookView(APIView):
@@ -838,7 +868,7 @@ class ServiceManualBookView(APIView):
                 before={"status": old_status},
                 after={"status": service.status, "supplier_reference": supplier_reference},
             )
-        data = OrderServiceSerializer(service).data
+        data = OrderServiceSerializer(service, context={"request": request}).data
         data["audit_event_id"] = str(event.id)
         return Response(data)
 
@@ -897,6 +927,8 @@ class ServiceManualIssueView(APIView):
             service.version += 1
             service.updated_by = request.user
             service.save(update_fields=["status", "provider_snapshot", "version", "updated_by", "updated_at"])
+            from finance.accruals import sync_service_obligations
+            sync_service_obligations(service, request.user)
             emit_event("service.updated", service, payload={"action": "manual_issued"})
             event = audit(
                 "services.manual_issued",
@@ -907,7 +939,7 @@ class ServiceManualIssueView(APIView):
                 before={"status": old_status},
                 after={"status": service.status, "document_number": document_number},
             )
-        data = OrderServiceSerializer(service).data
+        data = OrderServiceSerializer(service, context={"request": request}).data
         data["audit_event_id"] = str(event.id)
         return Response(data)
 
@@ -958,6 +990,12 @@ class ServiceTransitionView(APIView):
             service.version += 1
             service.updated_by = request.user
             service.save(update_fields=["status", "version", "updated_by", "updated_at"])
+            if target == "issued":
+                from finance.accruals import sync_service_obligations
+                sync_service_obligations(service, request.user)
+            elif target == "cancelled":
+                from finance.accruals import cancel_service_obligations
+                cancel_service_obligations(service, request.user)
             emit_event(
                 "service.updated",
                 service,
@@ -972,7 +1010,7 @@ class ServiceTransitionView(APIView):
                 before={"status": old_status},
                 after={"status": target},
             )
-        data = OrderServiceSerializer(service).data
+        data = OrderServiceSerializer(service, context={"request": request}).data
         data["audit_event_id"] = str(event.id)
         return Response(data)
 
@@ -1038,7 +1076,7 @@ class ServiceActionView(APIView):
                 before={"status": old_status},
                 after={"status": service.status},
             )
-        data = OrderServiceSerializer(service).data
+        data = OrderServiceSerializer(service, context={"request": request}).data
         data["audit_event_id"] = str(event.id)
         return Response(data)
 
@@ -1088,7 +1126,7 @@ class ServiceRevalidateView(APIView):
             update_service(service, result)
         except AdapterError as exc:
             raise ApiError(code=exc.code, message=str(exc), status_code=502) from None
-        return Response({"service": OrderServiceSerializer(service).data, "revalidation": {k: v for k, v in result.items() if k != "snapshot"}})
+        return Response({"service": OrderServiceSerializer(service, context={"request": request}).data, "revalidation": {k: v for k, v in result.items() if k != "snapshot"}})
 
 
 class ServiceExtrasView(APIView):
@@ -1159,7 +1197,7 @@ class ServiceResponsibleView(APIView):
             before={"responsible": str(previous.pk) if previous else None},
             after={"responsible": str(user.pk)},
         )
-        return Response(OrderServiceSerializer(service).data)
+        return Response(OrderServiceSerializer(service, context={"request": request}).data)
 
 
 class ManualOfferCreateView(APIView):

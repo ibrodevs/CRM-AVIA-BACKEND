@@ -153,6 +153,7 @@ class OrderTaskSerializer(serializers.ModelSerializer):
     priority = serializers.ChoiceField(choices=["low", "normal", "high", "critical"], required=False)
     order = serializers.UUIDField(source="order_id", read_only=True)
     order_number = serializers.CharField(source="order.number", read_only=True)
+    coexecutor_names = serializers.SerializerMethodField()
     assignee_name = serializers.SerializerMethodField()
     assignee_email = serializers.EmailField(source="assignee.email", read_only=True)
 
@@ -167,13 +168,16 @@ class OrderTaskSerializer(serializers.ModelSerializer):
             "assignee",
             "assignee_name",
             "assignee_email",
+            "coexecutors",
+            "coexecutor_names",
+            "version",
             "due_at",
             "priority",
             "status",
             "completed_at",
             "created_at",
         ]
-        read_only_fields = ["id", "completed_at", "created_at"]
+        read_only_fields = ["id", "completed_at", "created_at", "version"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -182,6 +186,15 @@ class OrderTaskSerializer(serializers.ModelSerializer):
         if request and getattr(request.user, "tenant_id", None):
             queryset = queryset.filter(tenant_id=request.user.tenant_id)
         self.fields["assignee"].queryset = queryset
+        self.fields["coexecutors"].child_relation.queryset = queryset.filter(status="active", archived_at__isnull=True)
+
+    def get_coexecutor_names(self, obj):
+        return [{"id": str(user.pk), "name": user.get_full_name() or user.email} for user in obj.coexecutors.all()]
+
+    def validate_coexecutors(self, values):
+        if len({value.pk for value in values}) != len(values):
+            raise serializers.ValidationError("Соисполнители повторяются")
+        return values
 
     def get_assignee_name(self, obj) -> str:
         if not obj.assignee_id:
@@ -190,6 +203,8 @@ class OrderTaskSerializer(serializers.ModelSerializer):
 
     def validate_assignee(self, value):
         request = self.context.get("request")
+        if value is not None and (value.status != "active" or value.archived_at is not None):
+            raise serializers.ValidationError("Сотрудник неактивен")
         if value is not None and request and value.tenant_id != request.user.tenant_id:
             raise serializers.ValidationError("Сотрудник относится к другому tenant")
         return value

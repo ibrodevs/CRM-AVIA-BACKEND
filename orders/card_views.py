@@ -101,7 +101,7 @@ class OrderTaskCollectionView(GenericAPIView):
 
     def get(self, request, order_id):
         order = get_order_or_404(request.user, order_id)
-        qs = order.tasks.order_by("due_at", "created_at")
+        qs = order.tasks.filter(archived_at__isnull=True).order_by("due_at", "created_at")
         if task_status := request.query_params.get("status"):
             qs = qs.filter(status=task_status)
         page = self.paginate_queryset(qs)
@@ -124,6 +124,8 @@ class OrderTaskCollectionView(GenericAPIView):
         emit_event("order.updated", order, payload={"action": "task_created", "task_id": str(task.id)}, audience_user=task.assignee)
         if task.assignee_id:
             emit_event("task.assigned", task, audience_user=task.assignee)
+        for collaborator in task.coexecutors.exclude(pk=task.assignee_id):
+            emit_event("task.assigned", task, audience_user=collaborator)
         audit("order.task_created", actor=request.user, resource=order, request=request)
         return Response(
             OrderTaskSerializer(task, context={"request": request}).data,

@@ -13,7 +13,10 @@ class Trip(TenantModel):
         COMPLETED = "completed"
         CANCELLED = "cancelled"
 
-    order = models.ForeignKey("orders.Order", on_delete=models.CASCADE, related_name="trips")
+    order = models.ForeignKey("orders.Order", null=True, blank=True, on_delete=models.PROTECT, related_name="trips")
+    orders = models.ManyToManyField("orders.Order", through="TripOrder", related_name="travel_trips")
+    description = models.TextField(blank=True)
+    responsible = models.ForeignKey("accounts.User", null=True, blank=True, on_delete=models.PROTECT, related_name="travel_trips")
     title = models.CharField(max_length=255, blank=True)
     starts_at = models.DateTimeField(null=True, blank=True)
     ends_at = models.DateTimeField(null=True, blank=True)
@@ -117,3 +120,11 @@ class CalendarEventOccurrence(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["event", "occurs_at"], name="uniq_event_occurrence"),
         ]
+
+
+class TripOrder(TenantModel):
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name='order_links')
+    order = models.ForeignKey('orders.Order', on_delete=models.PROTECT, related_name='trip_links')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['trip', 'order'], name='unique_trip_order')]

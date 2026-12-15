@@ -40,6 +40,7 @@ class Document(TenantModel):
     company = models.ForeignKey(
         "crm.Company", null=True, blank=True, on_delete=models.PROTECT, related_name="files"
     )
+    supplier = models.ForeignKey("suppliers.Supplier", null=True, blank=True, on_delete=models.PROTECT, related_name="files")
     kind = models.CharField(max_length=24, choices=Kind.choices)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
     title = models.CharField(max_length=255)

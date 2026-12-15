@@ -58,4 +58,6 @@ def test_contract_category_manual_flow_without_external_supplier_calls(admin_cli
     assert itinerary["services"][0]["supplier_name"] == supplier.name
     assert itinerary["documents"][0]["id"] == doc.json()["id"]
     assert itinerary["finance"]["services_total"] == [{"amount": "125.50", "currency": "USD"}]
-    assert admin_client.get("/api/v1/services/", {"kind": kind}).json()["count"] == 1
+    services_response = admin_client.get("/api/v1/services/", {"kind": kind})
+    assert services_response.status_code == 200, services_response.content
+    assert services_response.json()["count"] == 1

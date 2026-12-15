@@ -30,6 +30,26 @@ from communications.models import (
 
 
 class ThreadSerializer(serializers.ModelSerializer):
+    assignee_name = serializers.SerializerMethodField()
+
+    def get_assignee_name(self, obj):
+        return (obj.assignee.get_full_name() or obj.assignee.email) if obj.assignee_id else ""
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        if not request:
+            return attrs
+        from orders.selectors import orders_visible_to
+        visible = orders_visible_to(request.user).filter(archived_at__isnull=True)
+        order, service = attrs.get("order"), attrs.get("service")
+        if order and not visible.filter(pk=order.pk).exists():
+            raise serializers.ValidationError({"order": "Заказ недоступен"})
+        if service and (service.tenant_id != request.user.tenant_id or not visible.filter(pk=service.order_id).exists() or (order and service.order_id != order.pk)):
+            raise serializers.ValidationError({"service": "Услуга недоступна или не принадлежит заказу"})
+        if service and not order:
+            attrs['order'] = service.order
+        return attrs
+
     unread_count = serializers.SerializerMethodField()
     last_message = serializers.SerializerMethodField()
     order_number = serializers.CharField(source="order.number", read_only=True, default="")
@@ -43,6 +63,8 @@ class ThreadSerializer(serializers.ModelSerializer):
             "type",
             "order",
             "order_number",
+            "assignee",
+            "assignee_name",
             "service",
             "title",
             "external_channel",
@@ -53,7 +75,7 @@ class ThreadSerializer(serializers.ModelSerializer):
             "is_archived",
             "created_at",
         ]
-        read_only_fields = ["id", "created_at"]
+        read_only_fields = ["id", "created_at", "assignee", "assignee_name"]
 
     def get_unread_count(self, obj) -> int:
         if "thread_summaries" in self.context:
@@ -160,7 +182,9 @@ def _threads_qs(request):
         allowed_types += ["internal", "supplier"]
     if has_permission(request.user, "communications.view_client"):
         allowed_types.append("client")
-    return qs.filter(type__in=allowed_types)
+    from orders.selectors import orders_visible_to
+    visible = orders_visible_to(request.user).filter(archived_at__isnull=True)
+    return qs.filter(type__in=allowed_types).filter(Q(order__isnull=True) | Q(order__in=visible) | Q(participants__user=request.user, participants__left_at__isnull=True)).distinct()
 
 
 def _get_thread(request, thread_id) -> ChatThread:
@@ -225,7 +249,7 @@ class ThreadListCreateView(GenericAPIView):
             if existing:
                 return Response(ThreadSerializer(existing, context={"request": request}).data)
         with transaction.atomic():
-            thread = serializer.save(tenant_id=request.user.tenant_id, created_by=request.user, external_account=entity or "")
+            thread = serializer.save(tenant_id=request.user.tenant_id, created_by=request.user, assignee=request.user, external_account=entity or "")
             ThreadParticipant.objects.create(
                 tenant_id=request.user.tenant_id,
                 thread=thread,
@@ -268,16 +292,24 @@ class ThreadSendView(APIView):
         thread = _get_thread(request, thread_id)
         body = str(request.data.get("body", "")).strip()
         message_type = str(request.data.get("type", "text"))
-        internal_note = bool(request.data.get("internal_note"))
+        internal_note = serializers.BooleanField().run_validation(request.data.get("internal_note", False))
         attachment = None
         if attachment_id := request.data.get("attachment"):
             from documents.models import DocumentVersion
-
+            from documents.selectors import documents_visible_to
             attachment = DocumentVersion.objects.filter(
-                pk=attachment_id, document__tenant_id=thread.tenant_id
-            ).first()
+                pk=attachment_id, document__in=documents_visible_to(request.user)
+            ).first() if has_permission(request.user, "documents.view") else None
             if attachment is None:
                 raise ApiError(code="VALIDATION_ERROR", message="Вложение не найдено", status_code=400)
+        if reply_id := request.data.get("reply_to"):
+            if not thread.messages.filter(pk=reply_id).exists():
+                raise serializers.ValidationError({"reply_to": "Сообщение относится к другому диалогу"})
+        if card_id := request.data.get("service_card"):
+            from offers.models import ServiceCard
+            if not ServiceCard.objects.filter(pk=card_id, tenant_id=request.user.tenant_id).filter(Q(order=thread.order) | Q(order__isnull=True)).exists():
+                raise serializers.ValidationError({"service_card": "Карточка недоступна"})
+        message_type = serializers.ChoiceField(choices=Message.Kind.values).run_validation(message_type)
         if not body and message_type == "text" and attachment is None:
             raise ApiError(code="VALIDATION_ERROR", message="body обязателен", status_code=400)
         with transaction.atomic():
@@ -551,3 +583,31 @@ class IncomingWebhookView(APIView):
         event.processed_at = timezone.now()
         event.save(update_fields=["processed_at"])
         return Response({"status": "ok"})
+
+
+class ThreadTransferView(APIView):
+    permission_classes = [require('communications.send')]
+
+    @transaction.atomic
+    def post(self, request, thread_id):
+        from accounts.models import User
+        thread = _get_thread(request, thread_id)
+        thread = ChatThread.objects.select_for_update().get(pk=thread.pk)
+        if thread.assignee_id not in (None, request.user.pk) and not has_permission(request.user, 'orders.reassign') and not has_permission(request.user, 'communications.moderate'):
+            raise ApiError(code='PERMISSION_DENIED', message='Передать диалог может ответственный или руководитель', status_code=403)
+        user_id = serializers.UUIDField().run_validation(request.data.get('assignee'))
+        reason = serializers.CharField(max_length=4000).run_validation(request.data.get('reason', ''))
+        recipient = User.objects.filter(pk=user_id, tenant_id=request.user.tenant_id, status='active', archived_at__isnull=True).first()
+        code = 'communications.view_client' if thread.type == 'client' else 'communications.view_internal'
+        if recipient is None or not has_permission(recipient, code) or not has_permission(recipient, 'communications.send'):
+            raise serializers.ValidationError({'assignee': 'Сотрудник недоступен для этого диалога'})
+        previous = thread.assignee_id
+        thread.assignee = recipient
+        thread.version += 1
+        thread.updated_by = request.user
+        thread.save(update_fields=['assignee', 'version', 'updated_by', 'updated_at'])
+        ThreadParticipant.objects.get_or_create(thread=thread, user=recipient, left_at__isnull=True, defaults={'tenant_id': thread.tenant_id, 'created_by': request.user})
+        Message.objects.create(tenant_id=thread.tenant_id, thread=thread, author_user=request.user, type='system', body=f'Диалог передан: {recipient.get_full_name() or recipient.email}. {reason}', is_internal=True, created_by=request.user)
+        audit('chat.transferred', actor=request.user, resource=thread, request=request, reason=reason, before={'assignee': str(previous) if previous else None}, after={'assignee': str(recipient.pk)})
+        emit_event('chat.transferred', thread, audience_user=recipient, payload={'reason': reason})
+        return Response(ThreadSerializer(thread, context={'request': request}).data)

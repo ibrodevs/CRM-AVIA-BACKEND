@@ -12,6 +12,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             "service",
             "person",
             "company",
+            "supplier",
             "kind",
             "status",
             "title",
@@ -50,6 +51,12 @@ class DocumentSerializer(serializers.ModelSerializer):
                 attrs["order"] = service.order
         if person is not None and person.tenant_id != tenant_id:
             raise serializers.ValidationError({"person": ["Физлицо относится к другому tenant"]})
+        supplier = attrs.get("supplier", getattr(self.instance, "supplier", None))
+        if supplier is not None and supplier.tenant_id != tenant_id:
+            raise serializers.ValidationError({"supplier": ["Поставщик относится к другому tenant"]})
+        from orders.selectors import orders_visible_to
+        if order is not None and not orders_visible_to(request.user).filter(pk=order.pk, archived_at__isnull=True).exists():
+            raise serializers.ValidationError({"order": ["Заказ недоступен"]})
         if company is not None and company.tenant_id != tenant_id:
             raise serializers.ValidationError({"company": ["Компания относится к другому tenant"]})
         return attrs

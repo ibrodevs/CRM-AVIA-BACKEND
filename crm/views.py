@@ -292,7 +292,7 @@ class ClientListCreateView(GenericAPIView):
         page = self.paginate_queryset(qs.order_by("person__surname"))
         from crm.entity_metrics import customer_metrics_batch
         metrics = customer_metrics_batch(request.user.tenant_id, "client_person", [row.person_id for row in page])
-        return self.get_paginated_response(ClientProfileSerializer(page, many=True, context={"customer_metrics": metrics}).data)
+        return self.get_paginated_response(ClientProfileSerializer(page, many=True, context={"request": request, "customer_metrics": metrics}).data)
 
     def post(self, request):
         if not has_permission(request.user, "crm.change"):
@@ -321,7 +321,7 @@ class ClientListCreateView(GenericAPIView):
             profile = serializer.save(tenant_id=request.user.tenant_id, created_by=request.user)
             _save_client_documents(request, profile.person, documents)
         audit("crm.client_created", actor=request.user, resource=profile, request=request)
-        return Response(ClientProfileSerializer(profile).data, status=http.HTTP_201_CREATED)
+        return Response(ClientProfileSerializer(profile, context={"request": request}).data, status=http.HTTP_201_CREATED)
 
 
 class CompanyListCreateView(GenericAPIView):
@@ -355,12 +355,12 @@ class CompanyListCreateView(GenericAPIView):
             tenant_id=request.user.tenant_id, company_id__in=metrics, archived_at__isnull=True
         ).values_list("company_id", "number"):
             metrics[company_id]["contracts"].append(number)
-        return self.get_paginated_response(CompanySerializer(page, many=True, context={"company_metrics": metrics}).data)
+        return self.get_paginated_response(CompanySerializer(page, many=True, context={"request": request, "company_metrics": metrics}).data)
 
     def post(self, request):
         if not has_permission(request.user, "crm.change"):
             raise ApiError(code="PERMISSION_DENIED", message="Нет права crm.change", status_code=403)
-        serializer = CompanySerializer(data=request.data)
+        serializer = CompanySerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         if tax_id := serializer.validated_data.get("tax_id"):
             existing = _tenant_qs(Company, request).filter(tax_id=tax_id).first()
@@ -373,7 +373,7 @@ class CompanyListCreateView(GenericAPIView):
                 )
         company = serializer.save(tenant_id=request.user.tenant_id, created_by=request.user)
         audit("crm.company_created", actor=request.user, resource=company, request=request)
-        return Response(CompanySerializer(company).data, status=http.HTTP_201_CREATED)
+        return Response(CompanySerializer(company, context={"request": request}).data, status=http.HTTP_201_CREATED)
 
 
 def _get_company(request, company_id) -> Company:
@@ -387,13 +387,13 @@ class CompanyDetailView(APIView):
     permission_classes = [require("crm.view")]
 
     def get(self, request, company_id):
-        return Response(CompanySerializer(_get_company(request, company_id)).data)
+        return Response(CompanySerializer(_get_company(request, company_id), context={"request": request}).data)
 
     def patch(self, request, company_id):
         if not has_permission(request.user, "crm.change"):
             raise ApiError(code="PERMISSION_DENIED", message="Нет права crm.change", status_code=403)
         company = _get_company(request, company_id)
-        serializer = CompanySerializer(company, data=request.data, partial=True)
+        serializer = CompanySerializer(company, data=request.data, partial=True, context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save(updated_by=request.user, version=company.version + 1)
         audit("crm.company_updated", actor=request.user, resource=company, request=request)
@@ -755,7 +755,7 @@ class ClientDetailView(APIView):
             person.is_valid(raise_exception=True)
             person.save(updated_by=request.user, version=profile.person.version + 1)
         allowed = {key: value for key, value in data.items() if key in {"status", "client_type", "source"}}
-        serializer = ClientProfileSerializer(profile, data=allowed, partial=True)
+        serializer = ClientProfileSerializer(profile, data=allowed, partial=True, context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save(updated_by=request.user)
         if "documents" in data:

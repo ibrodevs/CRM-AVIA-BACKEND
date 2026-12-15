@@ -5,10 +5,18 @@ from rest_framework import status as http
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import require
 from common.audit import audit
 from common.errors import ApiError
 from common.pagination import DefaultPagination
-from workforce.models import MotivationAccrual, MotivationRule, Shift, SlaInstance
+from workforce.handover import (
+    handover_candidates,
+    pending_summary,
+    pending_work,
+    transfer_work,
+    validate_recipient,
+)
+from workforce.models import MotivationAccrual, MotivationRule, Shift
 
 
 class ShiftSerializer(serializers.ModelSerializer):
@@ -46,13 +54,14 @@ class ShiftSerializer(serializers.ModelSerializer):
 
 
 class SlaQueueView(APIView):
+    permission_classes = [require("orders.view")]
+
     def get(self, request):
+        from workforce.selectors import sla_visible_to
+
         now = timezone.now()
         qs = (
-            SlaInstance.objects.filter(
-                tenant_id=request.user.tenant_id,
-                resolved_at__isnull=True,
-            )
+            sla_visible_to(request.user).filter(resolved_at__isnull=True)
             .select_related("assignee", "policy")
             .order_by("response_deadline")
         )
@@ -131,6 +140,7 @@ def _build_shift_report(shift: Shift) -> dict:
     return {
         "started_at": shift.started_at.isoformat(),
         "generated_at": timezone.now().isoformat(),
+        "pending": pending_summary(pending_work(shift.user)),
         "operations": [
             {"kind": o["kind"], "currency": o["currency"], "count": o["count"], "total": str(o["total"] or 0)}
             for o in operations
@@ -143,7 +153,20 @@ class ShiftPreviewCloseView(APIView):
         shift = Shift.objects.filter(pk=shift_id, user=request.user, status=Shift.Status.OPEN).first()
         if shift is None:
             raise ApiError(code="NOT_FOUND", message="Открытая смена не найдена", status_code=404)
-        return Response({"report": _build_shift_report(shift)})
+        return Response({
+            "report": _build_shift_report(shift),
+            "handover_candidates": [
+                {"id": str(user.pk), "name": user.get_full_name() or user.email}
+                for user in handover_candidates(request.user)
+            ],
+        })
+
+
+class ShiftCloseInput(serializers.Serializer):
+    closing_balance = serializers.DecimalField(max_digits=14, decimal_places=2, required=False, allow_null=True)
+    confirm_discrepancy = serializers.BooleanField(required=False, default=False)
+    handover_to = serializers.UUIDField(required=False, allow_null=True)
+    handover_comment = serializers.CharField(required=False, allow_blank=True, max_length=4000, default="")
 
 
 class ShiftCloseView(APIView):
@@ -156,22 +179,37 @@ class ShiftCloseView(APIView):
             )
             if shift is None:
                 raise ApiError(code="NOT_FOUND", message="Открытая смена не найдена", status_code=404)
-            closing_balance = request.data.get("closing_balance")
+            serializer = ShiftCloseInput(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            data = serializer.validated_data
+            closing_balance = data.get("closing_balance")
             report = _build_shift_report(shift)
+            work = pending_work(request.user)
+            recipient_id = data.get("handover_to")
+            recipient = validate_recipient(request.user, recipient_id, data["handover_comment"]) if recipient_id else None
+            if any(report["pending"]["counts"].values()) and recipient is None:
+                raise ApiError(
+                    code="SHIFT_HANDOVER_REQUIRED", message="Передайте незавершённую работу другому сотруднику перед закрытием смены",
+                    details={"pending": report["pending"]["counts"]}, status_code=409,
+                )
 
             if shift.opening_balance is not None and closing_balance is not None:
                 from decimal import Decimal
 
                 declared = Decimal(str(closing_balance))
-                if declared != shift.opening_balance and not request.data.get("confirm_discrepancy"):
+                if declared != shift.opening_balance and not data["confirm_discrepancy"]:
                     raise ApiError(
                         code="DISCREPANCY_CONFIRMATION_REQUIRED",
                         message="Подтвердите расхождение баланса: confirm_discrepancy=true",
                         details={"opening": str(shift.opening_balance), "closing": str(declared)},
                         status_code=409,
                     )
-                shift.discrepancy_confirmed = bool(request.data.get("confirm_discrepancy"))
+                shift.discrepancy_confirmed = data["confirm_discrepancy"]
                 shift.closing_balance = declared
+            if recipient:
+                report["handover"] = transfer_work(
+                    shift=shift, recipient=recipient, comment=data["handover_comment"], work=work, request=request,
+                )
             shift.status = Shift.Status.CLOSED
             shift.ended_at = timezone.now()
             shift.closing_report = report

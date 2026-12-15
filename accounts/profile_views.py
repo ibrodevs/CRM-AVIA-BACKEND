@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import has_permission
 from aftersales.models import AfterSaleCase
 from common.errors import ApiError
 from orders.models import Order
@@ -44,4 +45,4 @@ class MyStatisticsView(APIView):
         for accrual in MotivationAccrual.objects.filter(**scope, user=request.user, reversed_at__isnull=True):
             earnings[accrual.currency] += accrual.amount
         response_times = [max(0, (item.responded_at - item.started_at).total_seconds() / 60) for item in SlaInstance.objects.filter(tenant_id=request.user.tenant_id, assignee=request.user, started_at__gte=lower, started_at__lt=upper, responded_at__isnull=False)]
-        return Response({"from": start, "to": end, "orders": orders.count(), "issued": services.filter(status="issued").count(), "exchanges": cases.filter(type="exchange").count(), "refunds": cases.filter(type="refund").count(), "response_minutes": round(sum(response_times) / len(response_times)) if response_times else None, "profit": {k: str(v) for k, v in profit.items()}, "earnings": {k: str(v) for k, v in earnings.items()}})
+        return Response({"from": start, "to": end, "orders": orders.count(), "issued": services.filter(status="issued").count(), "exchanges": cases.filter(type="exchange").count(), "refunds": cases.filter(type="refund").count(), "response_minutes": round(sum(response_times) / len(response_times)) if response_times else None, "profit": {k: str(v) for k, v in profit.items()} if has_permission(request.user, "finance.view") else {}, "earnings": {k: str(v) for k, v in earnings.items()}})

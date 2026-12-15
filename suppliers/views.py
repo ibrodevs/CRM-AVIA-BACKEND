@@ -9,7 +9,7 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import require
+from accounts.permissions import has_permission, require
 from common.audit import audit
 from common.errors import ApiError
 from common.pagination import DefaultPagination
@@ -18,6 +18,13 @@ from suppliers.models import Supplier, SupplierCredential, SupplierMarkupRule, S
 
 
 class SupplierSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        if request and not has_permission(request.user, "finance.view"):
+            data["automation_capabilities"] = {key: value for key, value in data["automation_capabilities"].items() if key != "finance"}
+        return data
+
     metrics = serializers.SerializerMethodField()
     connection_type = serializers.SerializerMethodField()
 
@@ -149,31 +156,31 @@ class SupplierListCreateView(GenericAPIView):
             tenant_id=request.user.tenant_id, supplier_id__in=[row.pk for row in page],
             archived_at__isnull=True,
         ).values_list("supplier_id", flat=True))
-        return self.get_paginated_response(SupplierSerializer(page, many=True, context={
+        return self.get_paginated_response(SupplierSerializer(page, many=True, context={"request": request,
             "supplier_metrics": metrics, "api_supplier_ids": api_supplier_ids,
         }).data)
 
     def post(self, request):
         self.permission_classes = [require("suppliers.change")]
         self.check_permissions(request)
-        serializer = SupplierSerializer(data=request.data)
+        serializer = SupplierSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         supplier = serializer.save(tenant_id=request.user.tenant_id, created_by=request.user)
         audit("suppliers.created", actor=request.user, resource=supplier, request=request)
-        return Response(SupplierSerializer(supplier).data, status=http.HTTP_201_CREATED)
+        return Response(SupplierSerializer(supplier, context={"request": request}).data, status=http.HTTP_201_CREATED)
 
 
 class SupplierDetailView(APIView):
     permission_classes = [require("suppliers.view")]
 
     def get(self, request, supplier_id):
-        return Response(SupplierSerializer(_get_supplier(request, supplier_id)).data)
+        return Response(SupplierSerializer(_get_supplier(request, supplier_id), context={"request": request}).data)
 
     def patch(self, request, supplier_id):
         self.permission_classes = [require("suppliers.change")]
         self.check_permissions(request)
         supplier = _get_supplier(request, supplier_id)
-        serializer = SupplierSerializer(supplier, data=request.data, partial=True)
+        serializer = SupplierSerializer(supplier, data=request.data, partial=True, context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save(updated_by=request.user, version=supplier.version + 1)
         audit("suppliers.updated", actor=request.user, resource=supplier, request=request)
@@ -314,6 +321,8 @@ class SupplierSettingsView(APIView):
                 'lastSync': connection['last_verified_at'],
             })
         value['api'] = api
+        if not has_permission(request.user, 'finance.view'):
+            value.pop('finance', None)
         return Response({'value': value, 'connections': connections})
 
     def patch(self, request, supplier_id):
@@ -335,7 +344,7 @@ class SupplierSettingsView(APIView):
         legal, local, fin = value.get('legal', {}), value.get('local', {}), value.get('fin', {})
         with transaction.atomic():
             fields = {'tax_id': legal.get('inn', supplier.tax_id), 'legal_name': legal.get('legalName', supplier.legal_name), 'contract_number': legal.get('contractNo', supplier.contract_number), 'phone': legal.get('phone', supplier.phone), 'email': legal.get('email', supplier.email), 'contact_person': local.get('contact', supplier.contact_person), 'work_hours': local.get('hours', supplier.work_hours)}
-            serializer = SupplierSerializer(supplier, data=fields, partial=True)
+            serializer = SupplierSerializer(supplier, data=fields, partial=True, context={"request": request})
             serializer.is_valid(raise_exception=True)
             serializer.save(updated_by=request.user, automation_capabilities={**supplier.automation_capabilities, 'finance': fin, 'search_mode': value.get('automation', supplier.automation_capabilities.get('search_mode', 'manual')), 'operations': value.get('ops', {}), 'search_priority': value.get('searchPriority', {})})
             WorkspaceSetting.objects.update_or_create(tenant_id=supplier.tenant_id, owner=None, namespace=f'supplier-ext-{supplier.id}', defaults={'value': value, 'updated_by': request.user})

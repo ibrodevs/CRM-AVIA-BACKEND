@@ -109,6 +109,7 @@ class FinancialObligation(TenantModel):
         on_delete=models.PROTECT,
         related_name="obligations",
     )
+    source_key = models.CharField(max_length=120, blank=True)
     direction = models.CharField(max_length=20, choices=Direction.choices)
     due_date = models.DateField(null=True, blank=True)
     currency = models.CharField(max_length=3)
@@ -120,6 +121,7 @@ class FinancialObligation(TenantModel):
     class Meta:
         db_table = "finance_obligation"
         constraints = [
+            models.UniqueConstraint(fields=["tenant", "source_key"], condition=~models.Q(source_key=""), name="unique_obligation_source"),
             models.CheckConstraint(
                 condition=models.Q(paid_amount__lte=models.F("original_amount")),
                 name="check_paid_lte_original",
@@ -311,3 +313,58 @@ class SalaryAccrual(TenantModel):
 
     class Meta:
         db_table = "finance_salary_accrual"
+
+
+class AccountingProfile(TenantModel):
+    counterparty_type = models.CharField(max_length=10, choices=[('company', 'Компания'), ('person', 'Физлицо'), ('supplier', 'Поставщик')])
+    counterparty_id = models.UUIDField()
+    payment_days = models.PositiveSmallIntegerField(default=0)
+    period = models.CharField(max_length=10, choices=[('manual', 'Вручную'), ('weekly', 'Еженедельно'), ('monthly', 'Ежемесячно')], default='monthly')
+    separate_fee = models.BooleanField(default=True)
+    description_template = models.CharField(max_length=1000, default='{service} · {route} · {passengers} · {reference}')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['tenant', 'counterparty_type', 'counterparty_id'], name='unique_accounting_profile')]
+
+
+class AccountingCounter(models.Model):
+    tenant = models.ForeignKey('tenancy.Organization', on_delete=models.PROTECT)
+    year = models.PositiveSmallIntegerField()
+    value = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['tenant', 'year'], name='unique_accounting_counter')]
+
+
+class AccountingDocument(TenantModel):
+    kind = models.CharField(max_length=16, choices=[('invoice', 'Счёт'), ('act', 'Акт'), ('register', 'Реестр услуг'), ('reconciliation', 'Акт сверки')])
+    number = models.CharField(max_length=40)
+    counterparty_type = models.CharField(max_length=10)
+    counterparty_id = models.UUIDField()
+    issue_date = models.DateField()
+    period_from = models.DateField(null=True, blank=True)
+    period_to = models.DateField(null=True, blank=True)
+    due_date = models.DateField(null=True, blank=True)
+    currency = models.CharField(max_length=3)
+    total = models.DecimalField(max_digits=14, decimal_places=2)
+    status = models.CharField(max_length=10, choices=[('issued', 'Сформирован'), ('void', 'Аннулирован')], default='issued')
+    snapshot = models.JSONField(default=dict)
+    fingerprint = models.CharField(max_length=64)
+    void_reason = models.TextField(blank=True)
+    file_document = models.ForeignKey('documents.Document', null=True, blank=True, on_delete=models.PROTECT, related_name='accounting_records')
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['tenant', 'number'], name='unique_accounting_number'),
+            models.UniqueConstraint(fields=['tenant', 'fingerprint'], condition=models.Q(status='issued'), name='unique_active_accounting_fingerprint'),
+        ]
+
+
+class AccountingLine(models.Model):
+    document = models.ForeignKey(AccountingDocument, on_delete=models.PROTECT, related_name='lines')
+    obligation = models.ForeignKey(FinancialObligation, on_delete=models.PROTECT, related_name='accounting_lines')
+    kind = models.CharField(max_length=16)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['obligation', 'kind'], condition=models.Q(active=True), name='unique_active_accounting_line')]

@@ -54,6 +54,9 @@ class ObligationSerializer(serializers.ModelSerializer):
     order_number = serializers.CharField(source="order.number", read_only=True, default=None)
     service_kind = serializers.CharField(source="service.kind", read_only=True, default=None)
     supplier_name = serializers.CharField(source="service.supplier.name", read_only=True, default=None)
+    supplier = serializers.UUIDField(source="service.supplier_id", read_only=True, default=None)
+    client_company = serializers.UUIDField(source="order.client_company_id", read_only=True, default=None)
+    client_person = serializers.UUIDField(source="order.client_person_id", read_only=True, default=None)
     client_name = serializers.SerializerMethodField()
 
     class Meta:
@@ -65,6 +68,9 @@ class ObligationSerializer(serializers.ModelSerializer):
             "service",
             "service_kind",
             "supplier_name",
+            "supplier",
+            "client_company",
+            "client_person",
             "client_name",
             "direction",
             "due_date",
@@ -244,7 +250,7 @@ class FinanceDocumentView(APIView):
 
     def post(self, request):
         kind = str(request.data.get("kind", ""))
-        allowed = {"reconciliation", "invoice", "upd", "accounting_export", "reconciliation_send"}
+        allowed = {"reconciliation", "invoice", "act", "register", "upd", "accounting_export", "reconciliation_send"}
         if kind not in allowed:
             raise ApiError(code="VALIDATION_ERROR", message=f"kind из {sorted(allowed)}", status_code=400)
         payload = request.data.get("payload") or {}
@@ -269,25 +275,20 @@ class FinanceDocumentView(APIView):
         if kind == "reconciliation_send":
             return Response(self._queue_reconciliation(request, counterpart, payload))
 
-        titles = {"reconciliation": "Акт сверки", "invoice": "Счёт", "upd": "УПД"}
-        lines = [
-            titles[kind],
-            f"Контрагент: {counterpart}",
-            f"Период: {payload.get('period', 'весь период')}",
-            f"Дебет: {payload.get('debit', 0)}",
-            f"Кредит: {payload.get('credit', 0)}",
-            f"Сальдо: {payload.get('balance', 0)}",
-        ]
-        for row in payload.get("rows", []):
-            lines.append(
-                " | ".join(
-                    str(row.get(key, ""))
-                    for key in ("date", "basis", "order", "kind", "debit", "credit")
-                )
-            )
-        response = HttpResponse("\ufeff" + "\n".join(lines), content_type="text/plain; charset=utf-8")
-        response["Content-Disposition"] = f'attachment; filename="finance-{kind}.txt"'
-        return response
+        if kind == "upd":
+            raise ApiError(code="ACCOUNTING_TEMPLATE_REQUIRED", message="Для УПД требуется согласованный шаблон. Доступны счёт, акт, реестр и акт сверки.", status_code=400)
+        from accounts.permissions import has_permission
+        from finance.accounting import AccountingFileView, BuildInput, issue_document
+        if not has_permission(request.user, "documents.generate"):
+            raise ApiError(code="PERMISSION_DENIED", message="Нет права формирования документов", status_code=403)
+        serializer = BuildInput(data={
+            "kind": kind, "counterparty_type": payload.get("counterparty_type"),
+            "counterparty_id": payload.get("counterparty_id"), "currency": payload.get("currency"),
+            **({"obligations": payload["obligations"]} if "obligations" in payload else {}),
+        })
+        serializer.is_valid(raise_exception=True)
+        record, _ = issue_document(request, serializer.validated_data)
+        return AccountingFileView().get(request, record.pk)
 
     def _queue_reconciliation(self, request, counterpart: str, payload: dict) -> dict:
         """Ставит акт сверки в очередь отправки контрагенту и сообщает,

@@ -279,6 +279,7 @@ class OrderTask(TenantModel):
     assignee = models.ForeignKey(
         "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="order_tasks"
     )
+    coexecutors = models.ManyToManyField("accounts.User", blank=True, related_name="collaborative_tasks")
     due_at = models.DateTimeField(null=True, blank=True)
     priority = models.CharField(max_length=8, default="normal")
     status = models.CharField(max_length=16, default="open")

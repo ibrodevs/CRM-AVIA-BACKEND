@@ -355,10 +355,14 @@ class OrderOverviewView(APIView):
             }
             for s in order.services.all()
         ]
+        if not has_permission(request.user, "finance.view"):
+            for service in services_summary:
+                for field in ("supplier_cost", "taxes", "agency_fee", "markup", "commission", "discount"):
+                    service.pop(field, None)
         route = getattr(order, "route", None)
-        tasks = order.tasks.order_by("due_at", "created_at")
+        tasks = order.tasks.filter(archived_at__isnull=True).order_by("due_at", "created_at")
         history = OrderStatusHistory.objects.filter(order=order).select_related("changed_by")[:100]
-        finance = order_finance_summary(order)
+        finance = order_finance_summary(order) if has_permission(request.user, "finance.view") else {}
         from aftersales.models import AfterSaleCase
         from aftersales.views import CaseSerializer
         from documents.models import Document
@@ -371,9 +375,8 @@ class OrderOverviewView(APIView):
             .prefetch_related("variants__items")
             .order_by("-created_at")
         )
-        documents_qs = Document.objects.filter(
-            tenant_id=request.user.tenant_id, order=order, archived_at__isnull=True
-        ).order_by("-created_at")
+        from documents.selectors import documents_visible_to
+        documents_qs = documents_visible_to(request.user).filter(order=order).order_by("-created_at") if has_permission(request.user, "documents.view") else Document.objects.none()
         returns_qs = (
             AfterSaleCase.objects.filter(tenant_id=request.user.tenant_id, order=order, archived_at__isnull=True)
             .prefetch_related("participants", "quotes")

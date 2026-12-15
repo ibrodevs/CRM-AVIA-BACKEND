@@ -16,6 +16,7 @@ class ChatThread(TenantModel):
     service = models.ForeignKey(
         "services.OrderService", null=True, blank=True, on_delete=models.CASCADE, related_name="chat_threads"
     )
+    assignee = models.ForeignKey("accounts.User", null=True, blank=True, on_delete=models.PROTECT, related_name="assigned_threads")
     title = models.CharField(max_length=255, blank=True)
     external_channel = models.CharField(max_length=16, blank=True)
     external_account = models.CharField(max_length=255, blank=True)

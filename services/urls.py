@@ -1,6 +1,7 @@
 from django.urls import path
 
 from services import views as v
+from services.batch_views import BatchServicesView
 from services.hotel_actions.views import (
     HotelActionsView,
     HotelOperationConfirmView,
@@ -14,6 +15,7 @@ from services.hotel_views import (
 )
 
 urlpatterns = [
+    path("orders/<uuid:order_id>/services/batch/", BatchServicesView.as_view()),
     path("service-offers/<uuid:offer_id>/hotel-remarks/", OfferHotelRemarksView.as_view(), name="offer-hotel-remarks"),
     path("services/<uuid:service_id>/hotel-actions/", HotelActionsView.as_view(), name="hotel-actions"),
     path(

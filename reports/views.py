@@ -1,8 +1,10 @@
-from datetime import timedelta
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.db.models import Count, Q, Sum
 from django.http import HttpResponse
 from django.utils import timezone
+from rest_framework import serializers
 from rest_framework import status as http
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -20,14 +22,20 @@ class DashboardView(APIView):
         from integrations.models import IntegrationIncident
         from orders.models import OrderTask
         from orders.selectors import orders_visible_to
-        from workforce.models import SlaInstance
+        from workforce.selectors import sla_visible_to
 
         now = timezone.now()
         scope = request.query_params.get("role_scope", "my")
-        date_from = request.query_params.get("from")
-        date_to = request.query_params.get("to")
+        if scope == "tenant":
+            scope = "team"  # Existing workspace clients use this alias.
+        if scope not in {"my", "team"}:
+            raise serializers.ValidationError({"role_scope": "Допустимы my или team"})
+        date_from = serializers.DateField().run_validation(request.query_params["from"]) if request.query_params.get("from") else None
+        date_to = serializers.DateField().run_validation(request.query_params["to"]) if request.query_params.get("to") else None
+        if date_from and date_to and date_to < date_from:
+            raise serializers.ValidationError({"to": "Конец периода раньше начала"})
 
-        orders = orders_visible_to(request.user).select_related(
+        orders = orders_visible_to(request.user).filter(archived_at__isnull=True).select_related(
             "client_person", "client_company", "operator"
         )
         if scope == "my":
@@ -38,35 +46,32 @@ class DashboardView(APIView):
             orders = orders.filter(created_at__date__lte=date_to)
 
         status_breakdown = dict(orders.values_list("status").annotate(count=Count("id")))
-        active_statuses = {
-            "new",
-            "in_progress",
-            "awaiting_confirmation",
-            "awaiting_payment",
-            "needs_review",
-            "on_hold",
-            "data_missing",
-        }
+        active_orders = orders.exclude(status__in=["completed", "cancelled"])
 
-        from calendar_app.models import Trip
 
-        today = now.date()
-        trips_today = Trip.objects.filter(
+        try:
+            user_timezone = ZoneInfo(request.user.timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            user_timezone = timezone.get_default_timezone()
+        today = timezone.localdate(now, user_timezone)
+        day_start = datetime.combine(today, time.min, tzinfo=user_timezone)
+        day_end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=user_timezone)
+        from calendar_app.trip_workspace import trips_visible_to
+        trips_today = trips_visible_to(request.user).filter(
             tenant_id=request.user.tenant_id,
-            starts_at__date=today,
-            archived_at__isnull=True,
+            starts_at__gte=day_start, starts_at__lt=day_end,
+            archived_at__isnull=True, order__in=orders,
         ).select_related("order")
 
         my_tasks = OrderTask.objects.filter(
             tenant_id=request.user.tenant_id,
-            assignee=request.user,
-            status__in=["open", "in_progress"],
-        ).select_related("order").order_by("due_at")[:20]
+            status__in=["open", "in_progress"], archived_at__isnull=True,
+            order__archived_at__isnull=True,
+        ).filter(Q(assignee=request.user) | Q(coexecutors=request.user)).distinct().select_related("order").order_by("due_at", "id")
+        tasks_open = my_tasks.count()
+        my_tasks = my_tasks[:20]
 
-        sla = SlaInstance.objects.filter(
-            tenant_id=request.user.tenant_id,
-            resolved_at__isnull=True,
-        )
+        sla = sla_visible_to(request.user, orders).filter(resolved_at__isnull=True)
         if scope == "my":
             sla = sla.filter(assignee=request.user)
         sla_breached = sla.filter(
@@ -82,7 +87,7 @@ class DashboardView(APIView):
             receivable = (
                 FinancialObligation.objects.filter(
                     tenant_id=request.user.tenant_id,
-                    direction="client_receivable",
+                    direction="client_receivable", archived_at__isnull=True,
                     status__in=["open", "partial"],
                 )
                 .values("currency")
@@ -92,7 +97,7 @@ class DashboardView(APIView):
                 tenant_id=request.user.tenant_id,
                 direction="client_receivable",
                 status__in=["open", "partial"],
-                due_date__lt=today,
+                due_date__lt=today, archived_at__isnull=True,
             ).count()
             finance_summary = {
                 "receivable": [money_dict(r["total"], r["currency"]) for r in receivable],
@@ -104,14 +109,17 @@ class DashboardView(APIView):
             status__in=["open", "assigned", "reopened", "escalated"],
         )
 
+        if not has_permission(request.user, "integrations.manage"):
+            incidents = incidents.none()
+
         from services.models import OrderService
 
         upcoming_deadlines = OrderService.objects.filter(
             tenant_id=request.user.tenant_id,
             ticketing_deadline__gt=now,
             ticketing_deadline__lte=now + timedelta(hours=24),
-            status__in=["booked", "confirmed"],
-        ).select_related("order", "supplier")
+            status__in=["booked", "confirmed"], archived_at__isnull=True, order__in=orders,
+        ).select_related("order", "supplier").order_by("ticketing_deadline", "id")
 
         recent_orders = orders.order_by("-created_at")[:20]
         warnings = [
@@ -155,8 +163,8 @@ class DashboardView(APIView):
                 "kpi": {
                     "orders_total": orders.count(),
                     "orders_new_today": orders.filter(created_at__date=today).count(),
-                    "orders_active": orders.filter(status__in=active_statuses).count(),
-                    "tasks_open": len(my_tasks),
+                    "orders_active": active_orders.count(),
+                    "tasks_open": tasks_open,
                     "sla_open": sla.count(),
                     "sla_breached": sla_breached,
                     "trips_today": trips_today.count(),

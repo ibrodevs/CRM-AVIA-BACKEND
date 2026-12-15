@@ -130,6 +130,16 @@ class LoyaltyCardSerializer(serializers.ModelSerializer):
 
 
 class ClientProfileSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        if request:
+            from accounts.permissions import has_permission
+            if not has_permission(request.user, "finance.view") and isinstance(data.get("metrics"), dict):
+                data["metrics"] = {key: value for key, value in data["metrics"].items() if key not in {"spent", "debt"}}
+                data["metrics"]["financial_access"] = False
+        return data
+
     def validate_person(self, value):
         request = self.context.get("request")
         if not request or value.tenant_id != request.user.tenant_id or value.archived_at:
@@ -169,6 +179,16 @@ class ClientProfileSerializer(serializers.ModelSerializer):
 
 
 class CompanySerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        if request:
+            from accounts.permissions import has_permission
+            if not has_permission(request.user, "finance.view") and isinstance(data.get("metrics"), dict):
+                data["metrics"] = {key: value for key, value in data["metrics"].items() if key not in {"spent", "debt"}}
+                data["metrics"]["financial_access"] = False
+        return data
+
     contacts = serializers.SerializerMethodField()
 
     def get_contacts(self, obj) -> list[dict]:
