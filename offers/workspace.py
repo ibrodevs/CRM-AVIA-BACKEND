@@ -127,18 +127,34 @@ def seed(proposal):
             packages.append(
                 {"id": str(variant.pk), "title": variant.name, "option_ids": ids, "total_only": False}
             )
+    linked_order = proposal.order if proposal.order_id else None
+    recipient = proposal.recipient
+    reference = proposal.brief.get("recipient_ref")
+    route_label = text(proposal.brief.get("route", ""), 500)
+    if linked_order:
+        if linked_order.client_company_id:
+            company = linked_order.client_company
+            recipient = recipient or company.short_name or company.legal_name
+            reference = reference or {"type": "company", "id": str(company.pk)}
+        elif linked_order.client_person_id:
+            person = linked_order.client_person
+            recipient = recipient or " ".join(filter(None, [person.surname, person.given_name, person.middle_name]))
+            reference = reference or {"type": "person", "id": str(person.pk)}
+        route = getattr(linked_order, "route", None)
+        if route and not route_label:
+            route_label = " → ".join(point.location_name or point.location_code for point in route.points.order_by("sequence"))
     return {
         "title": proposal.purpose or f"Предложение {proposal.number}",
         "intro": "",
-        "recipient": proposal.recipient,
-        "route": text(proposal.brief.get("route", ""), 500),
+        "recipient": recipient,
+        "route": route_label,
         "travellers": proposal.brief.get("travellers", []),
         "travellers_deferred": proposal.brief.get("travellers_deferred") is True,
-        "recipient_ref": proposal.brief.get("recipient_ref"),
+        "recipient_ref": reference,
         "contact_ref": proposal.brief.get("contact_ref"),
         "payer_ref": proposal.brief.get("payer_ref"),
-        "travel_start": "",
-        "travel_end": "",
+        "travel_start": linked_order.planned_start.isoformat() if linked_order and linked_order.planned_start else "",
+        "travel_end": linked_order.planned_end.isoformat() if linked_order and linked_order.planned_end else "",
         "currency": proposal.currency,
         "mode": "packages" if packages else "flexible",
         "valid_until": proposal.valid_until.isoformat() if proposal.valid_until else None,

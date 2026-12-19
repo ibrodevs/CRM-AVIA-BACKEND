@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from rest_framework import serializers
 from rest_framework.generics import GenericAPIView
@@ -9,14 +10,36 @@ from common.pagination import DefaultPagination
 
 class AuditEventSerializer(serializers.ModelSerializer):
     actor_name = serializers.SerializerMethodField()
+    resource_label = serializers.SerializerMethodField()
 
     class Meta:
         model = AuditEvent
-        fields = ["id", "actor", "actor_name", "occurred_at", "action", "resource_type", "resource_id", "reason", "request_id", "before", "after"]
+        fields = ["id", "actor", "actor_name", "occurred_at", "action", "resource_type", "resource_id", "resource_label", "reason", "request_id", "before", "after"]
         read_only_fields = fields
 
     def get_actor_name(self, obj) -> str:
         return (obj.actor.get_full_name() or obj.actor.email) if obj.actor_id else "Система"
+
+    def get_resource_label(self, obj):
+        from crm.models import Company, Person
+        from offers.models import Proposal
+        from orders.models import Order
+        from services.models import OrderService
+        models = {"Order": Order, "OrderService": OrderService, "Proposal": Proposal, "Company": Company, "Person": Person}
+        model = models.get(obj.resource_type)
+        if not model:
+            return ""
+        try:
+            row = model.objects.filter(pk=obj.resource_id, tenant_id=obj.tenant_id).first()
+        except (ValueError, DjangoValidationError, serializers.ValidationError):
+            return ""
+        if not row:
+            return ""
+        if isinstance(row, OrderService):
+            return f"{row.order.number} — {row.title}"
+        if isinstance(row, Person):
+            return " ".join(filter(None, [row.surname, row.given_name, row.middle_name]))
+        return getattr(row, "number", "") or getattr(row, "legal_name", "")
 
 
 class AuditEventListView(GenericAPIView):

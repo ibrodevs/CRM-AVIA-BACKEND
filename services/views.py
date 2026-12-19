@@ -374,6 +374,15 @@ class SearchCreateView(APIView):
                 fields={"criteria": ["Обязательный объект"]},
                 status_code=400,
             )
+        if kind == "avia" and "passenger_types" in criteria:
+            counts = criteria["passenger_types"]
+            keys = ("adults", "children", "infants_without_seat", "infants_with_seat")
+            if not isinstance(counts, dict) or any(type(counts.get(key, 0)) is not int or counts.get(key, 0) < 0 for key in keys):
+                raise ApiError(code="VALIDATION_ERROR", message="Проверьте состав пассажиров", status_code=400)
+            if counts.get("adults", 0) < 1 or counts.get("infants_without_seat", 0) > counts.get("adults", 0):
+                raise ApiError(code="VALIDATION_ERROR", message="На каждого младенца без места нужен отдельный взрослый сопровождающий", status_code=400)
+            if criteria.get("passengers") is not None and criteria["passengers"] != sum(counts.get(key, 0) for key in keys):
+                raise ApiError(code="VALIDATION_ERROR", message="Количество пассажиров не соответствует составу", status_code=400)
         if not has_service_action(request.user, kind, "search"):
             raise ApiError(
                 code="SERVICE_KIND_FORBIDDEN", message=f"Нет доступа к поиску {kind}", status_code=403

@@ -35,24 +35,24 @@ class DashboardView(APIView):
         if date_from and date_to and date_to < date_from:
             raise serializers.ValidationError({"to": "Конец периода раньше начала"})
 
+        try:
+            user_timezone = ZoneInfo(request.user.timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            user_timezone = timezone.get_default_timezone()
         orders = orders_visible_to(request.user).filter(archived_at__isnull=True).select_related(
             "client_person", "client_company", "operator"
         )
         if scope == "my":
             orders = orders.filter(operator=request.user)
         if date_from:
-            orders = orders.filter(created_at__date__gte=date_from)
+            orders = orders.filter(created_at__gte=datetime.combine(date_from, time.min, tzinfo=user_timezone))
         if date_to:
-            orders = orders.filter(created_at__date__lte=date_to)
+            orders = orders.filter(created_at__lt=datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=user_timezone))
 
         status_breakdown = dict(orders.values_list("status").annotate(count=Count("id")))
         active_orders = orders.exclude(status__in=["completed", "cancelled"])
 
 
-        try:
-            user_timezone = ZoneInfo(request.user.timezone)
-        except (ZoneInfoNotFoundError, ValueError):
-            user_timezone = timezone.get_default_timezone()
         today = timezone.localdate(now, user_timezone)
         day_start = datetime.combine(today, time.min, tzinfo=user_timezone)
         day_end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=user_timezone)
@@ -155,14 +155,15 @@ class DashboardView(APIView):
         return Response(
             {
                 "calculated_at": now,
+                "timezone": str(user_timezone),
                 "orders": {
                     "total": orders.count(),
                     "by_status": status_breakdown,
-                    "new_today": orders.filter(created_at__date=today).count(),
+                    "new_today": orders.filter(created_at__gte=day_start, created_at__lt=day_end).count(),
                 },
                 "kpi": {
                     "orders_total": orders.count(),
-                    "orders_new_today": orders.filter(created_at__date=today).count(),
+                    "orders_new_today": orders.filter(created_at__gte=day_start, created_at__lt=day_end).count(),
                     "orders_active": active_orders.count(),
                     "tasks_open": tasks_open,
                     "sla_open": sla.count(),

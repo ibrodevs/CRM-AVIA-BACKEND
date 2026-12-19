@@ -17,11 +17,15 @@ def itinerary_history(user, order):
     if route := getattr(order, "route", None):
         resources |= Q(resource_type="Route", resource_id=str(route.pk))
     resources |= Q(resource_type="OrderService", resource_id__in=[str(value) for value in order.services.values_list("pk", flat=True)])
+    resources |= Q(resource_type="Proposal", resource_id__in=[str(value) for value in order.proposals.values_list("pk", flat=True)])
     return AuditEvent.objects.filter(resources, tenant_id=user.tenant_id).select_related("actor").order_by("-occurred_at", "id")
 
 
 def history_row(row):
-    return {"id": str(row.pk), "action": row.action, "occurred_at": row.occurred_at,
+    from common.audit_views import AuditEventSerializer
+
+    return {"id": str(row.pk), "resource_type": row.resource_type, "resource_id": row.resource_id,
+            "resource_label": AuditEventSerializer().get_resource_label(row), "action": row.action, "occurred_at": row.occurred_at,
             "actor_name": (row.actor.get_full_name() or row.actor.email) if row.actor_id else "Система", "reason": row.reason}
 
 
