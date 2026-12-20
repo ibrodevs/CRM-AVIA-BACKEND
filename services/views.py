@@ -511,7 +511,10 @@ class OfferFareRulesView(APIView):
             adapter = get_adapter(offer.provider_adapter or "mock")
             rules = adapter.fare_rules(ctx, offer.raw_snapshot or {})
         except AdapterError as exc:
-            raise ApiError(code=exc.code, message=str(exc), status_code=502) from None
+            # A required preflight is a recoverable offer-state conflict,
+            # not a failure of the upstream gateway.
+            status_code = 409 if exc.code == "PREFLIGHT_REQUIRED" else 502
+            raise ApiError(code=exc.code, message=str(exc), status_code=status_code) from None
         return Response({"fare_rules": rules})
 
 

@@ -1,8 +1,10 @@
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from django.core.management import call_command
 
+from integrations.adapters import AdapterError
 from services.models import PriceSnapshot, SearchSession, ServiceOffer
 from suppliers.models import Supplier, SupplierMarkupRule
 
@@ -132,6 +134,20 @@ class TestOfferOperations:
         offer = self._offer(admin_client, supplier)
         response = admin_client.get(f"/api/v1/service-offers/{offer['id']}/fare-rules/")
         assert "refund" in response.json()["fare_rules"]
+
+    @pytest.mark.parametrize("code,status_code", [("PREFLIGHT_REQUIRED", 409), ("TIMEOUT", 502)])
+    def test_fare_rules_preflight_is_not_an_upstream_failure(
+        self, admin_client, supplier, monkeypatch, code, status_code
+    ):
+        offer = self._offer(admin_client, supplier)
+
+        def fail(*_args):
+            raise AdapterError(code, "Preflight or provider failure", category="validation")
+
+        monkeypatch.setattr("services.views.get_adapter", lambda _adapter: SimpleNamespace(fare_rules=fail))
+        response = admin_client.get(f"/api/v1/service-offers/{offer['id']}/fare-rules/")
+        assert response.status_code == status_code
+        assert response.json()["error"]["code"] == code
 
     def test_manual_offer(self, admin_client, supplier):
         response = admin_client.post(
