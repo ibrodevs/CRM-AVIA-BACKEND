@@ -19,6 +19,7 @@ def test_hotel_itinerary_keeps_city_and_stay_dates():
 
 def test_booking_references_are_service_specific_and_do_not_expose_tokens():
     from types import SimpleNamespace
+
     from services.travel_presentation import service_booking_reference
 
     flight = SimpleNamespace(external_id='EXTERNAL-1', provider_snapshot={'provider_adapter': 'ttbooking', 'ttbooking_booking': {'locator': 'WZAG56/01', 'token': 'secret'}})

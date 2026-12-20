@@ -4,7 +4,6 @@ from documents.receipt_multiform_patch import _aggregate_rail_receipts
 from documents.receipt_parser_patch_safe import _rail
 from documents.receipt_problem_formats_patch import _parse_azimuth_ticket, _parse_s7_ticket
 
-
 S7_DENIS = """
 ИП Хмель Марина Валерьевна 8(831) 246-02-04 mkhmel@list.ru
 ЭЛЕКТРОННЫЙ БИЛЕТ

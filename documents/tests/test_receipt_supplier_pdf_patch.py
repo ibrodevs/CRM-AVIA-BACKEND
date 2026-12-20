@@ -835,3 +835,19 @@ def test_draft_base_keeps_service_specific_source_prices_from_extraction():
     assert verified["service_kind"] == "hotel"
     assert verified["supplierCost"] == "180.00"
     assert verified["agencyServiceFee"] == "10.00"
+
+
+def test_compatibility_writer_before_installation_uses_current_it_fare_writer():
+    from runpy import run_path
+
+    # Load the public compatibility entry without AppConfig's replacement.
+    compatibility = run_path(supplier_pdf.__file__)["patch_supplier_pdf"]
+    before = {"fare": "23720", "taxes": "1250", "total": "25470", "currency": "RUB"}
+    after = {**before, "output": {"mode": "original", "priceMode": "it"}}
+    corrected, report = compatibility(_simple_fare_pdf(), before, after)
+    assert corrected is not None, report
+    text = PdfReader(BytesIO(corrected)).pages[0].extract_text()
+    assert "FARE IT" in text
+    assert "23720" not in text
+    assert "TAX 1250 RUB" in text
+    assert "TOTAL 25470 RUB" in text

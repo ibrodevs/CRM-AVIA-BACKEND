@@ -1,7 +1,6 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-
 _CURRENCY = r"(?:USD|EUR|RUB|KGS|KZT|сом|руб\.?|₽|\$|€)"
 _CURRENCY_ALIASES = {
     "СОМ": "KGS",
@@ -143,7 +142,7 @@ def column_ordered_avia_financials(text: str) -> dict:
 
         mapped = {
             key: {"currency": currency, "amount": amount}
-            for (key, _), (currency, amount, _) in zip(labels, values)
+            for (key, _), (currency, amount, _) in zip(labels, values, strict=False)
         }
         fare = mapped.get("fare", {}).get("amount")
         taxes = mapped.get("taxes", {}).get("amount")

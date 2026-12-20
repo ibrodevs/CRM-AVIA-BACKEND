@@ -14,7 +14,6 @@ from common.audit import audit
 from common.errors import ApiError
 from crm.models import Agreement, Company, Contract, FeeRule, FeeTemplate, SettlementProfile
 
-
 MODE_IN = {
     "предоплата": SettlementProfile.Mode.PREPAYMENT,
     "prepayment": SettlementProfile.Mode.PREPAYMENT,
@@ -102,7 +101,7 @@ def _decimal(value, field: str, *, minimum: Decimal = Decimal("0")) -> Decimal:
             message="Некорректные финансовые данные",
             fields={field: ["Введите корректное число"]},
             status_code=400,
-        )
+        ) from None
     if result < minimum:
         raise ApiError(
             code="VALIDATION_ERROR",

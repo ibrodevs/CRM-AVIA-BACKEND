@@ -9,7 +9,6 @@ and is copied into the resulting document metadata.
 from documents import receipt_ticket_level_patch as ticket_level
 from documents.receipt_metadata import json_safe
 
-
 _REVIEWED_VALUES = {"reviewed", "checked", "done", "complete", "completed"}
 
 

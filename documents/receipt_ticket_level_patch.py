@@ -4,7 +4,6 @@ from functools import wraps
 from documents.models import Document, ReceiptImportJob
 from documents.receipt_metadata import json_safe, receipt_verified_data
 
-
 RECEIPT_ITEM_KEYS = (
     "receipt_items",
     "receiptItems",

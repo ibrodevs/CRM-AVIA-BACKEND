@@ -6,7 +6,6 @@ from documents.receipt_multiform_patch import (
     _parse_psc_hotel,
 )
 
-
 HOTEL_TWO_GUESTS = """
 Компания: Пассажирский Сервисный Центр. Забронировано:28.01.2026 г.
 Подтверждение бронирования. Контакты отеля.

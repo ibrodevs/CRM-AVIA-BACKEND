@@ -4,7 +4,6 @@ import logging
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from io import BytesIO
 from pathlib import Path
 
 from django.http import FileResponse
@@ -689,94 +688,11 @@ def _replace_combined_text(array, codec, target: AmountTarget, context: str) -> 
 
 
 def patch_supplier_pdf(content: bytes, before: dict, after: dict) -> tuple[bytes | None, dict]:
-    from pypdf import PdfReader, PdfWriter
-    from pypdf.generic import ArrayObject, ByteStringObject, ContentStream, TextStringObject
-    targets = _collect_targets(before, after)
-    closes_fare_as_it = _uses_it_fare(after)
-    report = {"requested": len(targets), "applied": 0, "unapplied": [], "font_preserved": True, "source_immutable": True}
-    if not targets:
-        return None, report
-    reader = PdfReader(BytesIO(content))
-    applied_keys: set[str] = set()
-    for page_index, page in enumerate(reader.pages):
-        resources = page.get("/Resources") or {}
-        font_resources = resources.get("/Font") or {}
-        codecs = {str(name): _font_codec(reference.get_object()) for name, reference in font_resources.items()}
-        stream = ContentStream(page.get_contents(), reader)
-        active_font = None
-        recent_text: list[str] = []
-        page_changed = False
-        for operands, operator in stream.operations:
-            if operator == b"Tf" and operands:
-                active_font = str(operands[0])
-                continue
-            codec = codecs.get(active_font)
-            if operator == b"TJ" and operands and isinstance(operands[0], ArrayObject):
-                array = operands[0]
-                visible = "".join(_decode_text(item, codec) for item in array if isinstance(item, (TextStringObject, ByteStringObject)))
-                context = " ".join(recent_text[-12:])
-                for target in targets:
-                    if target.key in applied_keys or not _target_matches_page(target, page_index, page):
-                        continue
-                    if _replace_combined_text(array, codec, target, context):
-                        applied_keys.add(target.key)
-                        report["applied"] += 1
-                        page_changed = True
-                        visible = "".join(_decode_text(item, codec) for item in array if isinstance(item, (TextStringObject, ByteStringObject)))
-                if visible:
-                    recent_text.append(visible)
-            elif operator in (b"Tj", b"'", b'"') and operands:
-                item = operands[-1]
-                if not isinstance(item, (TextStringObject, ByteStringObject)):
-                    continue
-                visible = _decode_text(item, codec)
-                context = " ".join(recent_text[-12:]) + " " + visible
-                updated = visible
-                changed_targets: list[str] = []
-                for target in targets:
-                    if target.key in applied_keys or not _target_matches_page(target, page_index, page):
-                        continue
-                    if target.aliases and not any(alias.upper() in context.upper() for alias in target.aliases):
-                        continue
-                    for variant in _amount_variants(target.old):
-                        match = _target_amount_pattern(variant, target).search(updated)
-                        if match:
-                            replacement = _target_replacement(match.group(0), target)
-                            updated = updated[: match.start()] + replacement + updated[match.end() :]
-                            changed_targets.append(target.key)
-                            break
-                if changed_targets:
-                    encoded = _encode_text(updated, codec)
-                    if encoded is not None:
-                        operands[-1] = encoded
-                        page_changed = True
-                        for key in changed_targets:
-                            applied_keys.add(key)
-                            report["applied"] += 1
-                if updated:
-                    recent_text.append(updated)
-        if page_changed:
-            page.replace_contents(stream)
-    missing = [target for target in targets if target.key not in applied_keys]
-    report["unapplied"] = [target.key for target in missing if target.required]
-    report["optional_unapplied"] = [target.key for target in missing if not target.required]
-    report["required"] = sum(1 for target in targets if target.required)
-    if report["unapplied"]:
-        return None, report
-    writer = PdfWriter()
-    writer.clone_document_from_reader(reader)
-    output = BytesIO()
-    writer.write(output)
-    corrected = output.getvalue()
-    if closes_fare_as_it:
-        leaks = _detect_it_leaks(corrected, _it_closed_amounts(targets))
-        report["it_leaks"] = leaks
-        if leaks:
-            # Закрытый тариф не должен утечь в клиентский документ ни одной
-            # цифрой: лучше отдать бланк на ручную проверку, чем опубликовать
-            # PDF, из которого цена восстанавливается вычитанием.
-            return None, report
-    return corrected, report
+    # Keep callers before AppConfig.ready on the same writer as normal requests.
+    # The obsolete duplicate used helpers removed from the active implementation.
+    from documents.receipt_supplier_pdf_writer_fix import patch_supplier_pdf as write_pdf
+
+    return write_pdf(content, before, after)
 
 
 def _draft_base_verified(draft, parser_status: str) -> dict:

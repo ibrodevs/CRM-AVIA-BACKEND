@@ -1,7 +1,6 @@
 import re
 from decimal import Decimal
 
-
 _LEGAL_ENTITY_PREFIX = re.compile(
     r"^(?:ИП|ООО|АО|ПАО|ОАО|ЗАО|ОсОО|ТОО|LLC|JSC)\b",
     re.IGNORECASE,

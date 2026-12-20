@@ -1,5 +1,5 @@
-from decimal import Decimal
 import re
+from decimal import Decimal
 
 SERVICE_KIND_LABELS = {
     "avia": "Авиа",
